@@ -31,7 +31,13 @@ from vllm_ascend.ops.fused_moe.experts_selector import select_experts
 from vllm_ascend.ops.fused_moe.moe_runtime_args import build_fused_experts_input
 from vllm_ascend.utils import COMPRESSED_TENSORS_METHOD, maybe_trans_nz
 
-from .base import AscendLinearScheme, AscendMoEScheme, QuantType, get_moe_num_logical_experts
+from .base import (
+    AscendLinearScheme,
+    AscendMoEScheme,
+    QuantType,
+    TPWeightGatherSpec,
+    get_moe_num_logical_experts,
+)
 from .registry import register_scheme
 
 
@@ -89,6 +95,11 @@ class AscendW4A8DynamicLinearMethod(AscendLinearScheme):
     ``antiquant_scale`` as ``weight_scale * weight_scale_second`` converted to
     ``x.dtype`` with shape ``[input_size // group_size, output_size]``.
     """
+
+    tp_weight_gather_specs = (
+        TPWeightGatherSpec("weight"),
+        TPWeightGatherSpec("weight_scale_second"),
+    )
 
     def __init__(self):
         vllm_config = get_current_vllm_config()
