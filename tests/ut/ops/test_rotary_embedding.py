@@ -21,7 +21,11 @@ import pytest
 import torch
 from vllm.model_executor.layers.rotary_embedding import RotaryEmbedding, YaRNScalingRotaryEmbedding
 
-from vllm_ascend.ops.rotary_embedding import AscendRotaryEmbedding, AscendYaRNRotaryEmbedding
+from vllm_ascend.ops.rotary_embedding import (
+    AscendRotaryEmbedding,
+    AscendYaRNRotaryEmbedding,
+    _get_flashcomm_positions,
+)
 
 HEAD_SIZE = 64
 ROTARY_DIM = 64
@@ -30,6 +34,25 @@ BASE = 10000.0
 DTYPE = torch.bfloat16
 SEQ_LEN = 4
 NUM_HEADS = 2
+
+
+def test_get_flashcomm_positions_selects_tp_shard():
+    positions = torch.arange(8)
+    with (
+        patch(
+            "vllm_ascend.ops.rotary_embedding."
+            "get_tensor_model_parallel_world_size",
+            return_value=2,
+        ),
+        patch(
+            "vllm_ascend.ops.rotary_embedding."
+            "get_tensor_model_parallel_rank",
+            return_value=1,
+        ),
+    ):
+        result = _get_flashcomm_positions(positions, num_tokens=4)
+
+    torch.testing.assert_close(result, positions[4:])
 
 
 def _make_tensors(seq_len=SEQ_LEN, num_heads=NUM_HEADS, head_size=HEAD_SIZE):

@@ -21,6 +21,10 @@ import os
 import torch
 import torch_npu
 from vllm.config import get_current_vllm_config
+from vllm.distributed import (
+    get_tensor_model_parallel_rank,
+    get_tensor_model_parallel_world_size,
+)
 from vllm.forward_context import is_forward_context_available
 from vllm.model_executor.layers.rotary_embedding import (
     DeepseekScalingRotaryEmbedding,
@@ -39,6 +43,23 @@ if HAS_TRITON:
     from vllm.model_executor.layers.rotary_embedding.mrope import triton_mrope
 
     from vllm_ascend.ops.triton.rope import rope_forward_triton
+
+
+def _get_flashcomm_positions(
+    positions: torch.Tensor,
+    num_tokens: int,
+) -> torch.Tensor:
+    """Select the position shard matching a FlashComm1 hidden-state shard."""
+    if positions.shape[-1] == num_tokens:
+        return positions
+
+    tp_size = get_tensor_model_parallel_world_size()
+    tp_rank = get_tensor_model_parallel_rank()
+    assert positions.shape[-1] == num_tokens * tp_size, (
+        f"FlashComm1 position/token mismatch: positions={positions.shape[-1]}, "
+        f"tokens={num_tokens}, tp_size={tp_size}"
+    )
+    return positions.chunk(tp_size, dim=-1)[tp_rank]
 
 # Currently, rope ops used on npu requires detached cos && sin as inputs.
 # However, RotaryEmbedding in vllm use cos_sin_cache as a whole variable.
@@ -246,6 +267,8 @@ class AscendRotaryEmbedding(RotaryEmbedding):
         flash_comm_v1_enabled = _EXTRA_CTX.flash_comm_v1_enabled if is_forward_context_available() else False
         if is_draft_model and self.use_mtp and flash_comm_v1_enabled:
             positions = torch.ops.vllm.maybe_all_gather_and_maybe_unpad(positions.contiguous(), True)
+        elif flash_comm_v1_enabled:
+            positions = _get_flashcomm_positions(positions, query.shape[0])
         return torch.ops.vllm.npu_rotary_embedding(
             positions, query, key, self.cos_sin_cache, self.head_size, self.rotary_dim, is_neox_style
         )
