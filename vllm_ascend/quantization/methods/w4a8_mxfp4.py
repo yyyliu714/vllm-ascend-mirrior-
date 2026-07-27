@@ -51,6 +51,7 @@ class AscendW4A8MXFPDynamicLinearMethod(AscendLinearScheme):
         TPWeightGatherSpec("weight"),
         TPWeightGatherSpec("weight_scale"),
     )
+    supports_dsa_cp_o_proj = True
 
     def __init__(self):
         ensure_mxfp4_linear_available("W8A8_MXFP8 linear quantization")
