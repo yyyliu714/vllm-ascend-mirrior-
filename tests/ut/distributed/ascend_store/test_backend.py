@@ -286,6 +286,7 @@ class TestYuanrongConfig(unittest.TestCase):
     def test_from_file_fabric_mem_with_hixl(self):
         path = self._write_config(
             worker_addr="h:1",
+            enable_remote_h2d=True,
             remote_h2d_transport_backend="HIXL",
             enable_fabric_mem=True,
         )

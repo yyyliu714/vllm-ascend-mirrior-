@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import json
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -148,6 +149,63 @@ def test_yuanrong_config_defaults_from_file(tmp_path):
     assert cfg.enable_dev_mem_pregister is False
 
 
+def test_yuanrong_config_rejects_fabric_without_remote_h2d(tmp_path):
+    cfg_path = tmp_path / "yuanrong.json"
+    cfg_path.write_text(json.dumps({"worker_addr": "h:1", "enable_fabric_mem": True}))
+
+    with pytest.raises(ValueError, match="enable_remote_h2d"):
+        YuanrongConfig.from_file(str(cfg_path))
+
+
+def test_yuanrong_config_rejects_string_boolean(tmp_path):
+    cfg_path = tmp_path / "yuanrong.json"
+    cfg_path.write_text(json.dumps({"worker_addr": "h:1", "enable_remote_h2d": "true"}))
+
+    with pytest.raises(ValueError, match="JSON boolean"):
+        YuanrongConfig.from_file(str(cfg_path))
+
+
+def test_remote_h2d_backend_configures_yuanrong_environment(monkeypatch):
+    backend = YuanrongBackend.__new__(YuanrongBackend)
+    backend.config = YuanrongConfig("h:1", True, "HIXL", True)
+    monkeypatch.delenv("DS_RH2D_LINK_TYPE", raising=False)
+    monkeypatch.delenv("DS_ENABLE_FABRIC_HOST_MEMORY", raising=False)
+
+    backend._configure_remote_h2d_environment()
+
+    assert os.environ["DS_RH2D_LINK_TYPE"] == "HIXL"
+    assert os.environ["DS_ENABLE_FABRIC_HOST_MEMORY"] == "true"
+
+
+def test_remote_h2d_backend_rejects_environment_conflict(monkeypatch):
+    backend = YuanrongBackend.__new__(YuanrongBackend)
+    backend.config = YuanrongConfig("h:1", True, "HIXL", True)
+    monkeypatch.setenv("DS_RH2D_LINK_TYPE", "ROCE")
+
+    with pytest.raises(ValueError, match="conflicts"):
+        backend._configure_remote_h2d_environment()
+
+
+def test_remote_h2d_backend_rejects_fabric_environment_conflict(monkeypatch):
+    backend = YuanrongBackend.__new__(YuanrongBackend)
+    backend.config = YuanrongConfig("h:1", True, "HIXL", True)
+    monkeypatch.setenv("DS_RH2D_LINK_TYPE", "HIXL")
+    monkeypatch.setenv("DS_ENABLE_FABRIC_HOST_MEMORY", "false")
+
+    with pytest.raises(ValueError, match="DS_ENABLE_FABRIC_HOST_MEMORY conflicts"):
+        backend._configure_remote_h2d_environment()
+
+
+def test_remote_h2d_disabled_clears_fabric_mode(monkeypatch):
+    backend = YuanrongBackend.__new__(YuanrongBackend)
+    backend.config = YuanrongConfig("h:1", False, "HIXL", False)
+    monkeypatch.delenv("DS_ENABLE_FABRIC_HOST_MEMORY", raising=False)
+
+    backend._configure_remote_h2d_environment()
+
+    assert os.environ["DS_ENABLE_FABRIC_HOST_MEMORY"] == "false"
+
+
 def test_yuanrong_config_load_from_env_requires_path(monkeypatch):
     monkeypatch.delenv("YR_CONFIG_PATH", raising=False)
 
@@ -170,7 +228,8 @@ def test_backend_forwards_configured_timeouts(tmp_path, monkeypatch):
     monkeypatch.setenv("YR_CONFIG_PATH", str(cfg_path))
 
     native_client = MagicMock()
-    native_client.mget_h2d_from_multi_buffers.return_value = []
+    native_client.mget_h2d_from_multi_buffers = MagicMock(return_value=[])
+    native_client.mset_d2h_from_multi_buffers = MagicMock(return_value=None)
     hetero_client = MagicMock(return_value=native_client)
     monkeypatch.setattr(sys.modules["yr.datasystem.hetero_client"], "HeteroClient", hetero_client)
     backend_module = sys.modules[YuanrongBackend.__module__]

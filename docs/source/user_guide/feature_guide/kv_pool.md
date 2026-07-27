@@ -989,29 +989,27 @@ configured object-ready wait.
 **enable_remote_h2d**: Passed to Yuanrong `HeteroClient.enable_remote_h2d`.
 Use `true` only after the Remote H2D requirements below are met. Defaults to
 `false`.
-**remote_h2d_transport_backend**: vLLM-side transport name, used by the
-Yuanrong backend to decide whether to pre-register device memory. `HIXL`
-(default) for HIXL HCCS (covers buffer-pool, HIXL RoCE direct, and FabricMem
-sub-modes); `P2P_TRANSFER` for datasystem P2P-Transfer over RoCE. Must
-correspond to the worker-side `--remote_h2d_link_type` (see the
-[Remote H2D link parameters](#remote-h2d-link-parameters) table below for
-the `HIXL` ↔ `HCCS` / `P2P_TRANSFER` ↔ `ROCE` mapping). Under `HIXL` the
-backend pre-registers device memory unless `enable_fabric_mem` is `true`;
-under `P2P_TRANSFER` it skips pre-registration.
-**enable_fabric_mem**: Selects HIXL FabricMem mode, where HIXL
-`OPTION_ENABLE_USE_FABRIC_MEM` handles Fabric shareable handle exchange
-automatically and the backend skips client-side `pre_register_device_memory`.
-Only meaningful when `remote_h2d_transport_backend="HIXL"`. Defaults to `false`.
-FabricMem requires datasystem-side support (HIXL FabricMem build and the
-corresponding datasystem environment variable); check the datasystem
-documentation before enabling this flag.
+**remote_h2d_transport_backend**: vLLM-side transport name. `HIXL` (default)
+selects the Yuanrong HIXL transport; `P2P_TRANSFER` and its `ROCE` alias select
+Yuanrong P2P-Transfer over RoCE. The backend sets `DS_RH2D_LINK_TYPE` before it
+imports the Yuanrong SDK, mapping `HIXL` to worker link type `HIXL` and both
+RoCE names to worker link type `ROCE`. Under `HIXL` the backend pre-registers
+device memory only when explicitly enabled and FabricMem is disabled.
+**enable_fabric_mem**: Selects HIXL Fabric Host Memory mode. Yuanrong allocates
+one eager ADXL `MEM_HOST` object arena, HIXL registers and exports it once, and
+the client imports the cached Fabric handle returned by the authenticated
+descriptor RPC. The backend sets `DS_ENABLE_FABRIC_HOST_MEMORY` before importing
+the Yuanrong SDK and skips `pre_register_device_memory`. This option requires
+`enable_remote_h2d=true`, `remote_h2d_transport_backend="HIXL"`, CANN 9.0.0,
+Lingqu/HIXL 1.5.1 with `GetRegisteredMemInfo`, and driver 26.0.0. Defaults to
+`false`.
 **enable_dev_mem_pregister**: Master toggle for client-side device memory
 pre-registration (`pre_register_device_memory`). Defaults to `false`, so the
 backend does **not** pre-register device buffer pointers by default. To actually
 pre-register, this flag must be `true` **and** the automatic conditions must
 hold: `enable_remote_h2d=true`, `remote_h2d_transport_backend="HIXL"`, and
 `enable_fabric_mem=false`. Under `P2P_TRANSFER` or FabricMem mode pre-registration
-is always skipped regardless of this toggle. Set this to `true` for HIXL HCCS
+is always skipped regardless of this toggle. Set this to `true` for non-Fabric HIXL
 Remote H2D deployments that require client-side device memory registration.
 
 #### Remote H2D Requirements
@@ -1019,10 +1017,13 @@ Remote H2D deployments that require client-side device memory registration.
 Set `enable_remote_h2d` to `true` only when Remote Host-to-Device transfer is
 enabled and verified in the Yuanrong Datasystem deployment:
 
-* Reserve enough 2MiB HugeTLB pages before starting the worker. For 40GiB
-  shared memory, reserve at least 20480 2MiB huge pages.
-* Start each Datasystem worker with Remote H2D enabled. The worker start
-  command must include `--remote_h2d_device_ids`, `--enable_huge_tlb true`,
+* For the normal POSIX shared-memory path, reserve enough 2MiB HugeTLB pages
+  before starting the worker. For 40GiB shared memory, reserve at least 20480
+  2MiB huge pages. Fabric Host mode allocates its object arena through ADXL and
+  does not use HugeTLB for that arena.
+* Start each Datasystem worker with Remote H2D enabled. The normal POSIX path
+  uses `--enable_huge_tlb true`; Fabric Host mode instead uses ADXL for the
+  object arena. Both paths require `--remote_h2d_device_ids`,
   `--arena_per_tenant 1`, and `--enable_fallocate false`. Using multiple
   available NPU device IDs is recommended, for example `"0,1,2,3,4,5,6,7"` on
   an 8-NPU node.
@@ -1041,15 +1042,16 @@ dscli start -w \
   --enable_worker_worker_batch_get true \
   --sc_regular_socket_num 0 \
   --sc_stream_socket_num 0 \
+  --enable_remote_h2d true \
   --remote_h2d_device_ids "0,1,2,3,4,5,6,7" \
   --remote_h2d_link_type "ROCE"
 ```
 
-For HIXL HCCS links (Atlas A3 with HCCS reachability), set
-`--remote_h2d_link_type "HCCS"` and the HIXL buffer-pool parameter. The IP in
+For HIXL links, set `--remote_h2d_link_type "HIXL"` and the HIXL buffer-pool
+parameter. The IP in
 `--worker_address` is also used as the HIXL endpoint IP, so use a reachable
 address rather than `127.0.0.1` or `0.0.0.0`. HIXL RoCE direct mode is a
-sub-mode of HCCS selected by `HCCL_INTRA_ROCE_ENABLE=1` on both sides and
+sub-mode selected by `HCCL_INTRA_ROCE_ENABLE=1` on both sides and
 additionally requires a reachable RoCE link:
 
 ```bash
@@ -1066,25 +1068,45 @@ dscli start -w \
   --enable_worker_worker_batch_get true \
   --sc_regular_socket_num 0 \
   --sc_stream_socket_num 0 \
+  --enable_remote_h2d true \
   --remote_h2d_device_ids "0,1,2,3,4,5,6,7" \
-  --remote_h2d_link_type "HCCS" \
-  --remote_h2d_hccs_buffer_pool "4:8"
+  --remote_h2d_link_type "HIXL" \
+  --remote_h2d_ascend_buffer_pool "4:8"
 ```
+
+For Fabric Host mode, use the same reachable HIXL endpoint and add the
+following worker options. The object arena is allocated eagerly, so size it
+for real physical memory capacity rather than sparse virtual capacity:
+
+```bash
+  --enable_huge_tlb false \
+  --enable_fabric_host_memory true \
+  --fabric_host_memory_policy strict \
+  --urma_register_whole_arena true \
+  --enable_urma false \
+  --enable_rdma false
+```
+
+Set `enable_fabric_mem` to `true` in `yuanrong.json` for every matching vLLM
+process. The first implementation supports one Fabric object tenant per Worker
+process; its control and StreamCache arenas remain POSIX-backed.
 
 #### Remote H2D link parameters
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
 | `remote_h2d_device_ids` | empty | Non-empty enables worker-side RH2D. Comma-separated device IDs, e.g. `"0,1,2,3,4,5,6,7"`. |
-| `remote_h2d_link_type` | `ROCE` | Link type, case-sensitive. `ROCE` for P2P-Transfer over RoCE; `HCCS` for HIXL HCCS (covers buffer-pool, HIXL RoCE direct, and FabricMem sub-modes). Must correspond to the client-side `remote_h2d_transport_backend` in `yuanrong.json` (`ROCE` ↔ `P2P_TRANSFER`, `HCCS` ↔ `HIXL`). For `HCCS`, the client process must also export `DS_RH2D_LINK_TYPE=HCCS` before starting vLLM (the backend does not export it automatically); `ROCE` is the datasystem default and needs no env var. |
-| `remote_h2d_hccs_buffer_pool` | `4:8` | HIXL buffer-pool parameter `<count>:<size>`, only used when `remote_h2d_link_type=HCCS`. Ignored under HIXL RoCE direct mode (`HCCL_INTRA_ROCE_ENABLE=1`). |
+| `remote_h2d_link_type` | `ROCE` | Link type, case-sensitive. `ROCE` selects P2P-Transfer over RoCE; `HIXL` selects the HIXL buffer-pool, HIXL RoCE-direct, or FabricMem sub-mode. It must correspond to `remote_h2d_transport_backend` (`ROCE` ↔ `P2P_TRANSFER`/`ROCE`, `HIXL` ↔ `HIXL`). The vLLM backend exports the matching `DS_RH2D_LINK_TYPE` before loading the Yuanrong SDK. |
+| `remote_h2d_ascend_buffer_pool` | `4:8` | HIXL buffer-pool parameter `<count>:<size>`, used only when `remote_h2d_link_type=HIXL`. Fabric Host mode ignores this pool and HIXL RoCE-direct mode is selected separately with `HCCL_INTRA_ROCE_ENABLE=1`. |
+| `enable_fabric_host_memory` | `false` | Makes the object `MEMORY` arena Fabric Host backed. Requires HIXL, Remote H2D, `urma_register_whole_arena=true`, `enable_urma=false`, `enable_rdma=false`, one Fabric object tenant per Worker, and a 2MiB-aligned `shared_memory_size_mb`. |
+| `fabric_host_memory_policy` | `strict` | `strict` fails startup if the eager Fabric allocation fails. `preferred` may fall back to POSIX shared memory only before registration/export begins. |
 
 * Make sure the NPU driver, firmware, and CANN toolkit required by Yuanrong
   Remote H2D are installed and visible to the worker process. In containers,
   mount the Ascend driver path, `npu-smi`, `hccn_tool`, `/etc/hccn.conf`,
   `/etc/ascend_install.info`, and the required `/dev/davinci*` devices.
 * Verify the NPU environment before enabling the client flag. The RoCE
-  checks below apply to `P2P_TRANSFER` and HIXL RoCE direct mode; HCCS
+  checks below apply to `P2P_TRANSFER` and HIXL RoCE direct mode; HIXL
   buffer-pool mode does not require a reachable RoCE link:
 
 ```bash
