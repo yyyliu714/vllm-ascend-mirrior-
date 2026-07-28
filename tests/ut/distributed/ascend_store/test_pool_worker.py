@@ -1649,6 +1649,47 @@ class TestKVPoolWorkerProcessLayerData(unittest.TestCase):
         self.assertEqual((independent_range.start_block, independent_range.end_block), (1, 2))
         self.assertEqual((reused_range.start_block, reused_range.end_block), (0, 2))
 
+    def test_layerwise_plan_restores_and_updates_partial_prefill_block(self):
+        worker = self._make_worker()
+        worker.layerwise_offload = True
+        worker.use_gva_layerwise = True
+        request = ReqMeta(
+            req_id="r1",
+            token_len_chunk=32,
+            save_start_token=16,
+            save_end_token=32,
+            target_token_len=37,
+            num_prompt_tokens=64,
+            block_ids=[0, 1, 2, 3],
+            block_hashes=["h0", "h1"],
+            can_save=True,
+            load_spec=LoadSpec(
+                vllm_cached_tokens=20,
+                kvpool_cached_tokens=20,
+                can_load=True,
+            ),
+        )
+
+        plan = worker._build_group_batch_plans([request])[0]
+
+        self.assertEqual(
+            (
+                plan.save_ranges[0].start_block,
+                plan.save_ranges[0].end_block,
+                plan.save_ranges[0].partial_end_token,
+            ),
+            (1, 3, 37),
+        )
+        self.assertEqual(
+            (
+                plan.full_load_ranges[0].start_block,
+                plan.full_load_ranges[0].end_block,
+                plan.full_load_ranges[0].partial_end_token,
+            ),
+            (0, 2, 20),
+        )
+        self.assertEqual(plan.hbm_tail_load_ranges, [])
+
 
 class TestKVPoolWorkerTpMismatch(unittest.TestCase):
     """Tests for TP-asymmetric prefill/decode strided KV transfer.
