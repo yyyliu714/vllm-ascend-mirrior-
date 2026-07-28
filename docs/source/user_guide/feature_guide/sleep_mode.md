@@ -77,8 +77,8 @@ With extra cleanup enabled, ACL graphs are recaptured only when `tags` is `None`
 - Expert weights are transposed in-place on the existing `Parameter` so
   `weight_loader` remains available for Level-2 reload.
 - With expert parallel, Ascend runtime EP maps are registered as named buffers
-  on the MoE runner. With dynamic EPLB, `log2phy` is also registered.
-  `ExpertMapManager` keeps the physical map for checkpoint reload.
+  on the MoE runner. With dynamic EPLB, `log2phy` / `moe_load` are also
+  registered. `ExpertMapManager` keeps the physical map for checkpoint reload.
 
 ## Prepare Model Weights
 
