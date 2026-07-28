@@ -477,6 +477,9 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
             expert_map = self._expert_map
             if expert_map.device.type != "npu":
                 expert_map = expert_map.npu()
+            # init_eplb_config already assigned this attribute; clear it so
+            # register_buffer can own the name.
+            delattr(self, "_expert_map")
             self.register_buffer("_expert_map", expert_map)
 
         if self.multistream_overlap_shared_expert:
@@ -595,6 +598,8 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
             expert_map = new_expert_map
             if expert_map.device.type != "npu":
                 expert_map = expert_map.npu()
+            if hasattr(self, "_expert_map"):
+                delattr(self, "_expert_map")
             self.register_buffer("_expert_map", expert_map)
         else:
             self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
