@@ -470,17 +470,27 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
 
         setup_moe_comm_method(self.moe_config)
 
-        # Register Ascend's runtime expert map as a named buffer for Level-2
-        # sleep/wake. Do not overwrite ExpertMapManager: the upstream loader
-        # needs the physical map (including redundant experts) on reload.
+        # Level-2 sleep discards NPU tensors that are not parameters/buffers.
+        # Register Ascend runtime EP/EPLB state as named buffers for wake restore.
+        # Do not overwrite ExpertMapManager: checkpoint reload needs the physical map.
         if self._expert_map is not None:
             expert_map = self._expert_map
             if expert_map.device.type != "npu":
                 expert_map = expert_map.npu()
-            # init_eplb_config already assigned this attribute; clear it so
-            # register_buffer can own the name.
             delattr(self, "_expert_map")
             self.register_buffer("_expert_map", expert_map)
+        if self.log2phy is not None:
+            log2phy = self.log2phy
+            delattr(self, "log2phy")
+            self.register_buffer("log2phy", log2phy)
+        if self.dynamic_eplb:
+            moe_load = self.moe_load
+            delattr(self, "moe_load")
+            self.register_buffer("moe_load", moe_load)
+            if self.multi_stage:
+                load_counter = self.load_counter
+                delattr(self, "load_counter")
+                self.register_buffer("load_counter", load_counter)
 
         if self.multistream_overlap_shared_expert:
             # Wrap the quant_method's process_weights_after_loading to validate that
