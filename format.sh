@@ -35,6 +35,7 @@ check_command() {
 
 check_command pre-commit
 
+# Check pre-commit is available before proceeding
 # TODO: cleanup SC exclude
 export SHELLCHECK_OPTS="--exclude=SC2046,SC2006,SC2086"
 if [[ "$1" != 'ci' ]]; then
