@@ -354,6 +354,19 @@ Reference results for 1024 input tokens and 1024 output tokens are:
 - **High throughput:** increase `--max-num-seqs` gradually and benchmark with a request rate close to the real workload. For long-context throughput tests, evaluate `--decode-context-parallel-size` as an optional tuning knob.
 - For 1024 input tokens and 1024 output tokens in the reference concurrency sweep, `--max-concurrency 8` had the best output throughput. Higher concurrency increased TTFT significantly, so validate tail latency before using it in production.
 
+#### Table 3: Key Tuning Parameter Descriptions
+
+| Parameter | Description | Scenario Guidance | Trade-off |
+| --- | --- | --- | --- |
+| `--tensor-parallel-size` | Splits model weights across multiple NPUs. For `Kimi-K2-Thinking` on one Atlas 800 A3 node, `tp16` uses all 16 NPUs and is the validated baseline. | Keep `tp16` for the BF16 single-node deployment unless a different topology is revalidated. | Changing TP changes memory layout and communication behavior, so accuracy and performance must be rechecked. |
+| `--enable-expert-parallel` | Enables expert parallelism for MoE layers so experts can be distributed across NPUs. | Recommended for this MoE model in the validated A3 single-node configuration. | Disabling it can increase memory pressure or reduce MoE throughput. |
+| `--max-model-len` | Defines the maximum input plus output tokens for one request and determines KV cache reservation. | Increase it for long-context workloads; keep it close to the real maximum length for low-latency or high-concurrency workloads. | Larger values consume more KV cache and may reduce the number of concurrent requests or cause OOM. |
+| `--max-num-batched-tokens` | Limits the number of tokens processed in one scheduler step. | Increase it when prefill throughput is the bottleneck and memory is sufficient; reduce it for low-latency or memory-constrained workloads. | Larger values can improve prefill efficiency but increase activation memory and may affect TTFT. |
+| `--max-num-seqs` | Limits the number of active sequences scheduled at the same time. | Increase it gradually for throughput tests; reduce it when TTFT or queueing delay becomes unacceptable. | Higher values improve concurrency only up to the memory and scheduling limit. Excessive concurrency can significantly increase TTFT. |
+| `--gpu-memory-utilization` | Controls the fraction of NPU HBM used by vLLM for KV cache planning. | Keep `0.9` as the validated baseline; adjust only after checking startup memory and runtime stability. | Higher values provide more KV cache but reduce runtime memory headroom and may trigger OOM. |
+| `--no-enable-prefix-caching` | Controls prefix caching for repeated prefixes. The validated baseline disables prefix caching for stable performance comparison. | Enable prefix caching only when requests have a high shared-prefix hit rate, then compare throughput, TTFT, and HBM usage. | For random prompts or low hit-rate workloads, prefix caching may add memory pressure without improving performance. |
+| `--decode-context-parallel-size` | Enables decode context parallelism as an optional long-context tuning knob by sharding KV cache work across the TP group. | Evaluate it only for long-context throughput scenarios after the baseline is stable. | It adds communication overhead and must be validated for latency, accuracy, and compatibility with the selected TP size. |
+
 > **Note:**
 >
 > - `--max-model-len` and `--max-num-seqs` need to be set according to the actual usage scenario.
