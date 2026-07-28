@@ -57,7 +57,6 @@ from vllm_ascend.worker.v2.spec_decode.eagle.speculator import AscendEagleSpecul
 from vllm_ascend.worker.v2.states import AscendRequestState
 from vllm_ascend.worker.v2.utils import torch_cuda_wrapper
 
-
 FLASHCOMM_DENSE_TOKEN_THRESHOLD = 1000
 
 
