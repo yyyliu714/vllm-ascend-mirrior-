@@ -602,7 +602,6 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         """Update both the runner and routed-expert map references."""
         self._expert_map = new_expert_map
         self.routed_experts.expert_map_manager._expert_map = new_expert_map
-        self.routed_experts.update_expert_map_info()
 
     def get_log2phy_map(self) -> torch.Tensor | None:
         return self.log2phy

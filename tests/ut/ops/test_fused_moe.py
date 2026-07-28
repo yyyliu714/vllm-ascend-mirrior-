@@ -244,11 +244,7 @@ def test_update_expert_map_updates_runner_and_manager():
     initial_map = torch.tensor([0, -1, 1], dtype=torch.int32)
     runner.register_buffer("_expert_map", initial_map)
     manager = SimpleNamespace(_expert_map=torch.tensor([0, 1, 2, -1], dtype=torch.int32))
-    update_info = MagicMock()
-    runner.routed_experts = SimpleNamespace(
-        expert_map_manager=manager,
-        update_expert_map_info=update_info,
-    )
+    runner.routed_experts = SimpleNamespace(expert_map_manager=manager)
 
     new_map = torch.tensor([0, 1, -1], dtype=torch.int32)
     runner.update_expert_map(new_map)
@@ -256,7 +252,6 @@ def test_update_expert_map_updates_runner_and_manager():
     assert "_expert_map" in dict(runner.named_buffers())
     assert runner._expert_map is new_map
     assert manager._expert_map is new_map
-    update_info.assert_called_once_with()
 
 
 @pytest.mark.parametrize("has_shared_experts", [False, True])
