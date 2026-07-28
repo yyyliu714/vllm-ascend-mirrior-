@@ -470,22 +470,29 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
 
         setup_moe_comm_method(self.moe_config)
 
-        # After checkpoint loading, install Ascend's runtime expert map as a
-        # named buffer so Level-2 sleep/wake can restore it. Keep the physical
-        # map on ExpertMapManager until process_weights_after_loading runs.
-        original_process_weights = self._quant_method.process_weights_after_loading
+        # Register Ascend's runtime expert map as a named buffer for Level-2
+        # sleep/wake. Do not overwrite ExpertMapManager: the upstream loader
+        # needs the physical map (including redundant experts) on reload.
+        if self._expert_map is not None:
+            expert_map = self._expert_map
+            if expert_map.device.type != "npu":
+                expert_map = expert_map.npu()
+            self.register_buffer("_expert_map", expert_map)
 
-        @wraps(original_process_weights)
-        def wrapped_process_weights(*args, **kwargs):
-            result = original_process_weights(*args, **kwargs)
-            routed_experts.expert_map_manager._local_num_experts = local_num_experts
-            routed_experts.expert_map_manager._expert_map = self._expert_map
-            routed_experts.update_expert_map_info()
-            if self.multistream_overlap_shared_expert:
+        if self.multistream_overlap_shared_expert:
+            # Wrap the quant_method's process_weights_after_loading to validate that
+            # splitting shared expert computation (gate_up projection + activation,
+            # then down projection) yields identical results to integrated
+            # computation after weight loading.
+            original_process_weights = self._quant_method.process_weights_after_loading
+
+            @wraps(original_process_weights)
+            def wrapped_process_weights(*args, **kwargs):
+                result = original_process_weights(*args, **kwargs)
                 self._validate_shared_expert_consistency()
-            return result
+                return result
 
-        self._quant_method.process_weights_after_loading = wrapped_process_weights  # type: ignore
+            self._quant_method.process_weights_after_loading = wrapped_process_weights  # type: ignore
 
         # Register this MoE layer with EPLB for PP compatibility.
         # PPMissingLayer (nn.Identity) never calls AscendFusedMoE.__init__,
@@ -583,10 +590,14 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         return self.moe_config.ep_rank
 
     def update_expert_map(self, new_expert_map: torch.Tensor) -> None:
-        """Update both the runner and routed-expert map references."""
-        self._expert_map = new_expert_map
-        self.routed_experts.expert_map_manager._expert_map = new_expert_map
-        self.routed_experts.update_expert_map_info()
+        """Update Ascend runtime expert map without replacing the loader map."""
+        if self._expert_map is None:
+            expert_map = new_expert_map
+            if expert_map.device.type != "npu":
+                expert_map = expert_map.npu()
+            self.register_buffer("_expert_map", expert_map)
+        else:
+            self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
 
     def get_log2phy_map(self) -> torch.Tensor | None:
         return self.log2phy
