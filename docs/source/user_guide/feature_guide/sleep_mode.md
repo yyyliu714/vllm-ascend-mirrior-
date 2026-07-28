@@ -58,7 +58,8 @@ During `wake_up()`, vLLM Ascend restores the HCCL process groups, refreshes MoE 
     Extra cleanup trades lower sleep-time NPU memory usage for longer wakeup latency. In particular, if ACL graph is enabled, `wake_up()` must call `capture_model()` again after the model state has been restored. Keep `enable_sleep_mode_extra_cleanup` disabled when lower wakeup latency is more important than releasing HCCL and ACL graph workspace memory.
 
 For level 2 sleep, wakeup can be split into two phases. After waking weights,
-reload them on every worker (do not call `load_weights` only on the driver):
+reload them on every worker via `collective_rpc` (do not call `load_weights`
+only on the driver):
 
 ```python
 llm.wake_up(tags=["weights"])
@@ -66,19 +67,23 @@ llm.collective_rpc("reload_weights", kwargs={"weights_path": model})
 llm.wake_up(tags=["kv_cache"])
 ```
 
-`reload_weights` loads the checkpoint again and re-runs Ascend
-`process_weights_after_loading()` (including unquantized MoE transpose). See
+`reload_weights` reloads the checkpoint inplace, then finishes through
+layerwise finalize, which calls each layer's `process_weights_after_loading`
+again. For unquantized MoE, Ascend's method re-applies the expert-weight
+transpose / NZ layout via in-place `.data` updates. See
 `examples/offline_weight_load.py` and `examples/offline_external_launcher.py`.
 
 With extra cleanup enabled, ACL graphs are recaptured only when `tags` is `None` or contains `"kv_cache"`. This avoids recapturing graphs before externally reloaded weights and KV-cache state are ready.
 
 ### Unquantized MoE notes
 
-- Expert weights are transposed in-place on the existing `Parameter` so
-  `weight_loader` remains available for Level-2 reload.
-- With expert parallel, Ascend runtime EP maps are registered as named buffers
-  on the MoE runner. With dynamic EPLB, `log2phy` / `moe_load` are also
-  registered. `ExpertMapManager` keeps the physical map for checkpoint reload.
+- Expert weights stay on the original `Parameter`; Ascend only updates
+  `.data` in `process_weights_after_loading`, so `weight_loader` survives
+  Level-2 reload.
+- Ascend runtime EP/EPLB tensors are registered as named buffers on the MoE
+  runner so Level-2 wake can restore them: `_expert_map`, `log2phy`, and
+  with dynamic EPLB also `moe_load` (plus `load_counter` when multi-stage
+  heat collection is enabled).
 
 ## Prepare Model Weights
 
