@@ -473,7 +473,7 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         # Level-2 sleep discards NPU tensors that are not parameters/buffers.
         # Register Ascend runtime EP/EPLB state as named buffers for wake restore.
         # Do not overwrite ExpertMapManager: checkpoint reload needs the physical map.
-        self._promote_attr_to_buffer("_expert_map", to_npu=True)
+        self._promote_attr_to_buffer("_expert_map")
         self._promote_attr_to_buffer("log2phy")
         if self.dynamic_eplb:
             self._promote_attr_to_buffer("moe_load")
@@ -500,13 +500,11 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         # so only real MoE layers on this rank are registered.
         VllmEplbAdaptor.register_layer(self)
 
-    def _promote_attr_to_buffer(self, name: str, *, to_npu: bool = False) -> None:
+    def _promote_attr_to_buffer(self, name: str) -> None:
         """Move an existing tensor attribute onto a Level-2 restorable named buffer."""
         tensor = getattr(self, name, None)
         if tensor is None:
             return
-        if to_npu and tensor.device.type != "npu":
-            tensor = tensor.npu()
         delattr(self, name)
         self.register_buffer(name, tensor)
 
@@ -604,7 +602,7 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         """Update Ascend runtime expert map without replacing the loader map."""
         if self._expert_map is None:
             self._expert_map = new_expert_map
-            self._promote_attr_to_buffer("_expert_map", to_npu=True)
+            self._promote_attr_to_buffer("_expert_map")
         else:
             self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
 
