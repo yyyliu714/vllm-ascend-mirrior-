@@ -131,11 +131,11 @@ class AscendUnquantizedFusedMoEMethod(UnquantizedFusedMoEMethod):
     def process_weights_after_loading(self, layer):
         super(UnquantizedFusedMoEMethod, self).process_weights_after_loading(layer)
 
+        # Keep Parameter identity (and weight_loader) for Level-2 reload.
         w13_data = self._maybe_pad_weight(layer.w13_weight.data).transpose(1, 2).contiguous()
-        layer.w13_weight = torch.nn.Parameter(w13_data, requires_grad=False)
-
         w2_data = self._maybe_pad_weight(layer.w2_weight.data).transpose(1, 2).contiguous()
-        layer.w2_weight = torch.nn.Parameter(w2_data, requires_grad=False)
+        layer.w13_weight.data = w13_data
+        layer.w2_weight.data = w2_data
 
         # TODO: Current dispatch_ffn_combine fusion operator ONLY supports NZ format.
         # Therefore, we must cast weights to NZ when fusion is enabled.
@@ -469,20 +469,23 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
             self.moe_load = torch.zeros((self.num_iter, local_num_experts), dtype=torch.int32, device="npu")
 
         setup_moe_comm_method(self.moe_config)
-        if self.multistream_overlap_shared_expert:
-            # Wrap the quant_method's process_weights_after_loading to validate that
-            # splitting shared expert computation (gate_up projection + activation,
-            # then down projection) yields identical results to integrated
-            # computation after weight loading.
-            original_process_weights = self._quant_method.process_weights_after_loading
 
-            @wraps(original_process_weights)
-            def wrapped_process_weights(*args, **kwargs):
-                result = original_process_weights(*args, **kwargs)
+        # After checkpoint loading, install Ascend's runtime expert map as a
+        # named buffer so Level-2 sleep/wake can restore it. Keep the physical
+        # map on ExpertMapManager until process_weights_after_loading runs.
+        original_process_weights = self._quant_method.process_weights_after_loading
+
+        @wraps(original_process_weights)
+        def wrapped_process_weights(*args, **kwargs):
+            result = original_process_weights(*args, **kwargs)
+            routed_experts.expert_map_manager._local_num_experts = local_num_experts
+            routed_experts.expert_map_manager._expert_map = self._expert_map
+            routed_experts.update_expert_map_info()
+            if self.multistream_overlap_shared_expert:
                 self._validate_shared_expert_consistency()
-                return result
+            return result
 
-            self._quant_method.process_weights_after_loading = wrapped_process_weights  # type: ignore
+        self._quant_method.process_weights_after_loading = wrapped_process_weights  # type: ignore
 
         # Register this MoE layer with EPLB for PP compatibility.
         # PPMissingLayer (nn.Identity) never calls AscendFusedMoE.__init__,
@@ -583,6 +586,7 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         """Update both the runner and routed-expert map references."""
         self._expert_map = new_expert_map
         self.routed_experts.expert_map_manager._expert_map = new_expert_map
+        self.routed_experts.update_expert_map_info()
 
     def get_log2phy_map(self) -> torch.Tensor | None:
         return self.log2phy
