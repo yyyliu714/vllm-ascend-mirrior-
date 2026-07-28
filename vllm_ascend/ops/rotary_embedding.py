@@ -56,10 +56,10 @@ def _get_flashcomm_positions(
     tp_size = get_tensor_model_parallel_world_size()
     tp_rank = get_tensor_model_parallel_rank()
     assert positions.shape[-1] == num_tokens * tp_size, (
-        f"FlashComm1 position/token mismatch: positions={positions.shape[-1]}, "
-        f"tokens={num_tokens}, tp_size={tp_size}"
+        f"FlashComm1 position/token mismatch: positions={positions.shape[-1]}, tokens={num_tokens}, tp_size={tp_size}"
     )
     return positions.chunk(tp_size, dim=-1)[tp_rank]
+
 
 # Currently, rope ops used on npu requires detached cos && sin as inputs.
 # However, RotaryEmbedding in vllm use cos_sin_cache as a whole variable.

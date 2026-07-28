@@ -48,6 +48,7 @@ from vllm_ascend.ascend_forward_context import (
     set_mc2_tokens_capacity,
 )
 from vllm_ascend.ops.rotary_embedding import set_cos_and_sin, update_cos_sin
+from vllm_ascend.utils import enable_sp, is_moe_model
 from vllm_ascend.worker.v2.aclgraph_utils import ModelAclGraphManager
 from vllm_ascend.worker.v2.attn_utils import build_attn_state
 from vllm_ascend.worker.v2.input_batch import AscendInputBatch, AscendInputBuffers
@@ -55,7 +56,6 @@ from vllm_ascend.worker.v2.spec_decode import init_speculator
 from vllm_ascend.worker.v2.spec_decode.eagle.speculator import AscendEagleSpeculator
 from vllm_ascend.worker.v2.states import AscendRequestState
 from vllm_ascend.worker.v2.utils import torch_cuda_wrapper
-from vllm_ascend.utils import enable_sp, is_moe_model
 
 
 FLASHCOMM_DENSE_TOKEN_THRESHOLD = 1000
@@ -195,10 +195,7 @@ class NPUModelRunner(GPUModelRunner):
 
     @staticmethod
     def _flashcomm_enabled(vllm_config: VllmConfig, num_tokens: int) -> bool:
-        return enable_sp(vllm_config) and (
-            is_moe_model(vllm_config)
-            or num_tokens > FLASHCOMM_DENSE_TOKEN_THRESHOLD
-        )
+        return enable_sp(vllm_config) and (is_moe_model(vllm_config) or num_tokens > FLASHCOMM_DENSE_TOKEN_THRESHOLD)
 
     @staticmethod
     def _all_gather_hidden_states(hidden_states: torch.Tensor, num_tokens: int):
@@ -210,10 +207,7 @@ class NPUModelRunner(GPUModelRunner):
         if isinstance(hidden_states, tuple):
             return (
                 cls._all_gather_hidden_states(hidden_states[0], num_tokens),
-                [
-                    cls._all_gather_hidden_states(aux_hidden_state, num_tokens)
-                    for aux_hidden_state in hidden_states[1]
-                ],
+                [cls._all_gather_hidden_states(aux_hidden_state, num_tokens) for aux_hidden_state in hidden_states[1]],
             )
         return cls._all_gather_hidden_states(hidden_states, num_tokens)
 
@@ -236,8 +230,10 @@ class NPUModelRunner(GPUModelRunner):
             )
 
         state = self.execute_model_state
-        if self.is_last_pp_rank and state is not None and self._flashcomm_enabled(
-            self.vllm_config, state.input_batch.num_tokens_after_padding
+        if (
+            self.is_last_pp_rank
+            and state is not None
+            and self._flashcomm_enabled(self.vllm_config, state.input_batch.num_tokens_after_padding)
         ):
             num_tokens = state.input_batch.num_tokens
             assert state.hidden_states is not None

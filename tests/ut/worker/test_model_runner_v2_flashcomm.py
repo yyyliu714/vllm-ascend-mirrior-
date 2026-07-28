@@ -12,9 +12,7 @@ from vllm_ascend.worker.v2.model_runner import (
 
 
 def _config(tp_size=2):
-    return SimpleNamespace(
-        parallel_config=SimpleNamespace(tensor_parallel_size=tp_size)
-    )
+    return SimpleNamespace(parallel_config=SimpleNamespace(tensor_parallel_size=tp_size))
 
 
 def test_flashcomm_dispatch_pads_before_graph_selection():
@@ -36,8 +34,7 @@ def test_flashcomm_dispatch_pads_before_graph_selection():
             return_value=True,
         ),
         patch(
-            "vllm_ascend.worker.v2.model_runner."
-            "vllm_model_runner.dispatch_cg_and_sync_dp",
+            "vllm_ascend.worker.v2.model_runner.vllm_model_runner.dispatch_cg_and_sync_dp",
             dispatch,
         ),
         flashcomm_dispatch_wrapper(config),
@@ -62,8 +59,7 @@ def test_all_gather_hidden_states_trims_flashcomm_padding():
     gathered_hidden_states = torch.arange(12).reshape(6, 2)
 
     with patch(
-        "vllm_ascend.worker.v2.model_runner."
-        "tensor_model_parallel_all_gather",
+        "vllm_ascend.worker.v2.model_runner.tensor_model_parallel_all_gather",
         return_value=gathered_hidden_states,
     ):
         result = NPUModelRunner._all_gather_hidden_states(

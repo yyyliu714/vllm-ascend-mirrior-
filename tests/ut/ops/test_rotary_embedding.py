@@ -40,13 +40,11 @@ def test_get_flashcomm_positions_selects_tp_shard():
     positions = torch.arange(8)
     with (
         patch(
-            "vllm_ascend.ops.rotary_embedding."
-            "get_tensor_model_parallel_world_size",
+            "vllm_ascend.ops.rotary_embedding.get_tensor_model_parallel_world_size",
             return_value=2,
         ),
         patch(
-            "vllm_ascend.ops.rotary_embedding."
-            "get_tensor_model_parallel_rank",
+            "vllm_ascend.ops.rotary_embedding.get_tensor_model_parallel_rank",
             return_value=1,
         ),
     ):
