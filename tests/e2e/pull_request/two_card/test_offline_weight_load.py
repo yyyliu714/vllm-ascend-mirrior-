@@ -32,7 +32,7 @@ from tests.e2e.conftest import wait_until_npu_memory_free
 
 MODELS = ["Qwen/Qwen3-30B-A3B"]
 REPO_ROOT = Path(__file__).resolve().parents[4]
-OFFLINE_WEIGHT_LOAD_SCRIPT = REPO_ROOT / "examples" / "offline_weight_load.py"
+EXTERNAL_LAUNCHER_SCRIPT = REPO_ROOT / "examples" / "offline_external_launcher.py"
 
 
 @pytest.mark.parametrize("model", MODELS)
@@ -43,7 +43,7 @@ def test_qwen3_offline_load_and_sleepmode_tp2(model, sleep_mode_level):
     env = os.environ.copy()
     cmd = [
         sys.executable,
-        str(OFFLINE_WEIGHT_LOAD_SCRIPT),
+        str(EXTERNAL_LAUNCHER_SCRIPT),
         "--model",
         model,
         "--tp-size",
