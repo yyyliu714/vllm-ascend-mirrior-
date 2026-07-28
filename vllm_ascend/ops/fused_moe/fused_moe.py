@@ -473,24 +473,12 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         # Level-2 sleep discards NPU tensors that are not parameters/buffers.
         # Register Ascend runtime EP/EPLB state as named buffers for wake restore.
         # Do not overwrite ExpertMapManager: checkpoint reload needs the physical map.
-        if self._expert_map is not None:
-            expert_map = self._expert_map
-            if expert_map.device.type != "npu":
-                expert_map = expert_map.npu()
-            delattr(self, "_expert_map")
-            self.register_buffer("_expert_map", expert_map)
-        if self.log2phy is not None:
-            log2phy = self.log2phy
-            delattr(self, "log2phy")
-            self.register_buffer("log2phy", log2phy)
+        self._promote_attr_to_buffer("_expert_map", to_npu=True)
+        self._promote_attr_to_buffer("log2phy")
         if self.dynamic_eplb:
-            moe_load = self.moe_load
-            delattr(self, "moe_load")
-            self.register_buffer("moe_load", moe_load)
+            self._promote_attr_to_buffer("moe_load")
             if self.multi_stage:
-                load_counter = self.load_counter
-                delattr(self, "load_counter")
-                self.register_buffer("load_counter", load_counter)
+                self._promote_attr_to_buffer("load_counter")
 
         if self.multistream_overlap_shared_expert:
             # Wrap the quant_method's process_weights_after_loading to validate that
@@ -511,6 +499,16 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         # PPMissingLayer (nn.Identity) never calls AscendFusedMoE.__init__,
         # so only real MoE layers on this rank are registered.
         VllmEplbAdaptor.register_layer(self)
+
+    def _promote_attr_to_buffer(self, name: str, *, to_npu: bool = False) -> None:
+        """Move an existing tensor attribute onto a Level-2 restorable named buffer."""
+        tensor = getattr(self, name, None)
+        if tensor is None:
+            return
+        if to_npu and tensor.device.type != "npu":
+            tensor = tensor.npu()
+        delattr(self, name)
+        self.register_buffer(name, tensor)
 
     def _validate_shared_expert_consistency(self):
         """Validate that split shared expert computation matches integrated computation."""
@@ -605,12 +603,8 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
     def update_expert_map(self, new_expert_map: torch.Tensor) -> None:
         """Update Ascend runtime expert map without replacing the loader map."""
         if self._expert_map is None:
-            expert_map = new_expert_map
-            if expert_map.device.type != "npu":
-                expert_map = expert_map.npu()
-            if hasattr(self, "_expert_map"):
-                delattr(self, "_expert_map")
-            self.register_buffer("_expert_map", expert_map)
+            self._expert_map = new_expert_map
+            self._promote_attr_to_buffer("_expert_map", to_npu=True)
         else:
             self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
 
