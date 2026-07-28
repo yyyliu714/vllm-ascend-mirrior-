@@ -238,23 +238,25 @@ def test_shared_experts_part2_applies_optional_gate(with_gate):
     torch.testing.assert_close(output, expected)
 
 
-def test_update_expert_map_keeps_named_buffer_without_manager_overwrite():
+def test_update_expert_map_updates_runner_and_manager():
     runner = AscendMoERunner.__new__(AscendMoERunner)
     nn.Module.__init__(runner)
     initial_map = torch.tensor([0, -1, 1], dtype=torch.int32)
     runner.register_buffer("_expert_map", initial_map)
-    physical_map = torch.tensor([0, 1, 2, -1], dtype=torch.int32)
-    manager = SimpleNamespace(_expert_map=physical_map)
-    runner.routed_experts = SimpleNamespace(expert_map_manager=manager)
+    manager = SimpleNamespace(_expert_map=torch.tensor([0, 1, 2, -1], dtype=torch.int32))
+    update_info = MagicMock()
+    runner.routed_experts = SimpleNamespace(
+        expert_map_manager=manager,
+        update_expert_map_info=update_info,
+    )
 
     new_map = torch.tensor([0, 1, -1], dtype=torch.int32)
     runner.update_expert_map(new_map)
 
     assert "_expert_map" in dict(runner.named_buffers())
-    assert runner._expert_map is initial_map
-    torch.testing.assert_close(runner._expert_map, new_map)
-    # Checkpoint loader continues to use the physical map on ExpertMapManager.
-    assert manager._expert_map is physical_map
+    assert runner._expert_map is new_map
+    assert manager._expert_map is new_map
+    update_info.assert_called_once_with()
 
 
 @pytest.mark.parametrize("has_shared_experts", [False, True])

@@ -599,9 +599,10 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         return self.moe_config.ep_rank
 
     def update_expert_map(self, new_expert_map: torch.Tensor) -> None:
-        """Update Ascend runtime expert map without replacing the loader map."""
-        assert self._expert_map is not None
-        self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
+        """Update both the runner and routed-expert map references."""
+        self._expert_map = new_expert_map
+        self.routed_experts.expert_map_manager._expert_map = new_expert_map
+        self.routed_experts.update_expert_map_info()
 
     def get_log2phy_map(self) -> torch.Tensor | None:
         return self.log2phy
