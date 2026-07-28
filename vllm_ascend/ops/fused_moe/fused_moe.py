@@ -600,11 +600,8 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
 
     def update_expert_map(self, new_expert_map: torch.Tensor) -> None:
         """Update Ascend runtime expert map without replacing the loader map."""
-        if self._expert_map is None:
-            self._expert_map = new_expert_map
-            self._promote_attr_to_buffer("_expert_map")
-        else:
-            self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
+        assert self._expert_map is not None
+        self._expert_map.copy_(new_expert_map.to(device=self._expert_map.device, dtype=self._expert_map.dtype))
 
     def get_log2phy_map(self) -> torch.Tensor | None:
         return self.log2phy
