@@ -115,17 +115,6 @@ def parse_args():
             "2 discards weights and reloads them after wake_up(tags=['weights'])."
         ),
     )
-    parser.add_argument(
-        "--enable-dynamic-eplb",
-        action="store_true",
-        help="Enable Ascend dynamic EPLB via additional_config.eplb_config.",
-    )
-    parser.add_argument(
-        "--num-redundant-experts",
-        type=int,
-        default=16,
-        help="Redundant experts for dynamic EPLB. (num_experts + value) must be divisible by EP size.",
-    )
 
     args = parser.parse_args()
     if args.enable_sleep_mode:
@@ -137,10 +126,6 @@ def parse_args():
             parser.error("model-weight-gib must be greater than 0 when enable-sleep-mode is set.")
         if args.model == parser.get_default("model") and args.model_weight_gib is None:
             parser.error("model-weight-gib must be provided for default model when enable-sleep-mode is set.")
-    if args.enable_dynamic_eplb and not args.enable_expert_parallel:
-        parser.error("--enable-dynamic-eplb requires --enable-expert-parallel.")
-    if args.enable_dynamic_eplb and args.num_redundant_experts < 0:
-        parser.error("--num-redundant-experts must be >= 0.")
 
     return args
 
@@ -160,18 +145,12 @@ def main(
     enable_sleep_mode: bool = False,
     temperature: float = 0.8,
     sleep_mode_level: int = 1,
-    enable_dynamic_eplb: bool = False,
-    num_redundant_experts: int = 16,
 ):
     os.environ["MASTER_ADDR"] = master_addr
     os.environ["MASTER_PORT"] = str(master_port)
     os.environ["RANK"] = str(rank)
     os.environ["LOCAL_RANK"] = str(local_rank)
     os.environ["WORLD_SIZE"] = str(world_size)
-    if enable_dynamic_eplb:
-        os.environ["DYNAMIC_EPLB"] = "true"
-    if enable_sleep_mode:
-        os.environ["VLLM_ASCEND_ENABLE_NZ"] = "0"
     if not torch.distributed.is_initialized():
         torch.distributed.init_process_group(
             backend="cpu:gloo,npu:hccl",
@@ -189,16 +168,6 @@ def main(
         top_p=0.95,
         max_tokens=10,
     )
-    additional_config: dict | None = None
-    if enable_sleep_mode or enable_dynamic_eplb:
-        additional_config = {}
-    if enable_sleep_mode:
-        additional_config["weight_nz_mode"] = 0
-    if enable_dynamic_eplb:
-        additional_config["eplb_config"] = {
-            "dynamic_eplb": True,
-            "num_redundant_experts": num_redundant_experts,
-        }
     llm = LLM(
         model=model,
         tensor_parallel_size=tensor_parallel_size,
@@ -208,7 +177,6 @@ def main(
         distributed_executor_backend="external_launcher",
         seed=0,
         enable_sleep_mode=enable_sleep_mode,
-        additional_config=additional_config,
     )
     tp_ranks = get_tp_group().ranks
     print(f"TP RANKS: {tp_ranks}")
@@ -301,8 +269,6 @@ if __name__ == "__main__":
                 args.enable_sleep_mode,
                 args.temperature,
                 args.sleep_mode_level,
-                args.enable_dynamic_eplb,
-                args.num_redundant_experts,
             ),
         )
 
