@@ -475,10 +475,6 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         # Do not overwrite ExpertMapManager: checkpoint reload needs the physical map.
         self._promote_attr_to_buffer("_expert_map")
         self._promote_attr_to_buffer("log2phy")
-        if self.dynamic_eplb:
-            self._promote_attr_to_buffer("moe_load")
-            if self.multi_stage:
-                self._promote_attr_to_buffer("load_counter")
 
         if self.multistream_overlap_shared_expert:
             # Wrap the quant_method's process_weights_after_loading to validate that
