@@ -471,9 +471,8 @@ class AscendMoERunner(MoERunner):  # type: ignore[no-redef]
         setup_moe_comm_method(self.moe_config)
 
         # Level-2 sleep discards NPU tensors that are not parameters/buffers.
-        # Register Ascend runtime EP/EPLB state as named buffers for wake restore.
-        # Do not overwrite ExpertMapManager: checkpoint reload needs the physical map.
-        self._promote_attr_to_buffer("_expert_map")
+        # Register Ascend runtime EPLB NPU state as named buffers for wake restore.
+        # _expert_map stays a plain CPU attribute and does not need promotion.
         self._promote_attr_to_buffer("log2phy")
         if self.dynamic_eplb:
             self._promote_attr_to_buffer("moe_load")

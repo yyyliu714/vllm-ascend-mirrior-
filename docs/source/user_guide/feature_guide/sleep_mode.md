@@ -80,10 +80,10 @@ With extra cleanup enabled, ACL graphs are recaptured only when `tags` is `None`
 - Expert weights stay on the original `Parameter`; Ascend only updates
   `.data` in `process_weights_after_loading`, so `weight_loader` survives
   Level-2 reload.
-- Ascend runtime EP/EPLB tensors are registered as named buffers on the MoE
-  runner so Level-2 wake can restore them: `_expert_map`, `log2phy`, and
-  with dynamic EPLB also `moe_load` (plus `load_counter` when multi-stage
-  heat collection is enabled).
+- Ascend runtime EPLB NPU tensors are registered as named buffers on the MoE
+  runner so Level-2 wake can restore them: `log2phy`, and with dynamic EPLB
+  also `moe_load` (plus `load_counter` when multi-stage heat collection is
+  enabled). The EP `_expert_map` stays a CPU attribute and needs no promotion.
 
 ## Prepare Model Weights
 
