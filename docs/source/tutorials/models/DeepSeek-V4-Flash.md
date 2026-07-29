@@ -11,7 +11,7 @@ DeepSeek-V4-Flash is the lightweight variant of the DeepSeek-V4 family, suitable
 
 This document will show the main verification steps of the model, including supported features, feature configuration, environment preparation, single-node and multi-node deployment, accuracy and performance evaluation.
 
-> **Note**: Please replace the version placeholder above with your actual validation version.
+> **Note**: Ascend 950DT deployment requires vLLM Ascend v0.23.0rc1 or later. Use an HDK and CANN version compatible with your selected vLLM Ascend release.
 
 ## 2 Supported Features
 
@@ -24,6 +24,7 @@ Refer to [feature guide](../../user_guide/feature_guide/index.md) to get the fea
 ### 3.1 Model Weight
 
 - `DeepSeek-V4-Flash-w8a8-mtp` (Quantized version): requires 1 Atlas 800 A3 (128G × 8) node or 1 Atlas 800 A2 (64G × 8) node. [Download model weight](https://www.modelscope.cn/models/Eco-Tech/DeepSeek-V4-Flash-w8a8-mtp)
+- For Ascend 950DT, use the quantized model weight validated in your environment. The 1P1D example in Section 5.2.3 uses one Ascend 950DT (96G × 8), with four NPUs assigned to Prefill and four NPUs assigned to Decode.
 
 It is recommended to download the model weight to the shared directory of multiple nodes, such as `/root/.cache/`.
 
@@ -40,6 +41,44 @@ Select an image based on your machine type and start the docker image on your no
 :::::{tab-set}
 :sync-group: install
 
+::::{tab-item} Ascend 950DT series
+:sync: Ascend 950DT
+
+Build the Ascend 950DT image from the repository and start it on each node. If a validated prebuilt image is available in your environment, replace `vllm-ascend-a5:local` with that image.
+
+```bash
+docker build -t vllm-ascend-a5:local -f Dockerfile.a5 .
+
+docker run --rm \
+    --name vllm-ascend \
+    --shm-size=512g \
+    --net=host \
+    --device /dev/davinci0 \
+    --device /dev/davinci1 \
+    --device /dev/davinci2 \
+    --device /dev/davinci3 \
+    --device /dev/davinci4 \
+    --device /dev/davinci5 \
+    --device /dev/davinci6 \
+    --device /dev/davinci7 \
+    --device /dev/davinci_manager \
+    --device /dev/hisi_hdc \
+    --device /dev/ummu \
+    --device /dev/uburma \
+    -v /usr/local/Ascend/driver:/usr/local/Ascend/driver \
+    -v /etc/ascend_install.info:/etc/ascend_install.info \
+    -v /etc/hccl_rootinfo.json:/etc/hccl_rootinfo.json \
+    -v /etc/hixlep/:/etc/hixlep/ \
+    -v /root/.cache:/root/.cache \
+    -v /usr/local/dcmi:/usr/local/dcmi \
+    -v /usr/local/bin/npu-smi:/usr/local/bin/npu-smi \
+    -v /usr/local/sbin/npu-smi:/usr/local/sbin/npu-smi \
+    -v /usr/bin/urma_admin:/usr/bin/urma_admin \
+    -v /lib/route.conf:/lib/route.conf \
+    -it vllm-ascend-a5:local bash
+```
+
+::::
 ::::{tab-item} A3 series
 :sync: A3
 
@@ -284,7 +323,7 @@ In the standard single-node deployment mode, Prefill (prompt processing) and Dec
 
 PD (Prefill-Decode) separation addresses these issues by running Prefill and Decode on dedicated node groups, each configured independently. This architecture is recommended for production deployments with concurrent multi-user workloads, where stable latency and high throughput are both required.
 
-The following sections describe PD separation deployment on both Atlas 800 A3 (128G × 8) and Atlas 800 A2 (64G × 8) multi-node environments.
+The following sections describe PD separation deployment on Atlas 800 A3 (128G × 8), Atlas 800 A2 (64G × 8), and Ascend 950DT (96G × 8) environments.
 
 #### 5.2.1 A3 Series PD Separation Deployment
 
@@ -846,12 +885,176 @@ Before you start, please:
 
     The proxy is also implemented by referring to [Prefill-Decode Disaggregation (Deepseek)](../features/pd_disaggregation_mooncake_multi_node.md).
 
+#### 5.2.3 Ascend 950DT Series PD Separation Deployment
+
+This section shows a 1P1D deployment on one Ascend 950DT (96G × 8). The Prefill instance uses NPUs 0-3 with `DP4/TP1`, and the Decode instance uses NPUs 4-7 with `DP4/TP1`. The `prefill` and `decode` parallel settings in `--kv-transfer-config` must match these engine settings.
+
+Before starting the service, mount `/etc/hixlep/` into the container and replace `nic_name`, `local_ip`, and the model path with values from your environment.
+
+1. Prepare `run_prefill.sh`.
+
+    ```bash
+    #!/usr/bin/env bash
+    source /root/.bashrc
+
+    nic_name="xxx"
+    local_ip="xx.xx.xx.1"
+
+    export HCCL_IF_IP=$local_ip
+    export GLOO_SOCKET_IFNAME=$nic_name
+    export TP_SOCKET_IFNAME=$nic_name
+    export HCCL_SOCKET_IFNAME=$nic_name
+    export HCCL_ALGO=level0:fullmesh
+    export VLLM_RPC_TIMEOUT=3600000
+    export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=30000
+    export HCCL_EXEC_TIMEOUT=204
+    export HCCL_CONNECT_TIMEOUT=120
+    export HCCL_BUFFSIZE=512
+    export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+    export ASCEND_LOCAL_COMM_RES_PATH=/etc/hixlep/
+    export OMP_PROC_BIND=false
+    export OMP_NUM_THREADS=10
+    export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+    export TASK_QUEUE_ENABLE=1
+    export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3
+
+    vllm serve /root/.cache/DeepSeek-V4-Flash \
+        --host $local_ip \
+        --port 9000 \
+        --data-parallel-size 4 \
+        --data-parallel-address $local_ip \
+        --data-parallel-rpc-port 12321 \
+        --tensor-parallel-size 1 \
+        --max-model-len 1048576 \
+        --max-num-batched-tokens 3072 \
+        --served-model-name dsv4 \
+        --gpu-memory-utilization 0.85 \
+        --enable-expert-parallel \
+        --async-scheduling \
+        --max-num-seqs 8 \
+        --block-size 32 \
+        --enable-prefix-caching \
+        --api-server-count 1 \
+        --tokenizer-mode deepseek_v4 \
+        --tool-call-parser deepseek_v4 \
+        --enable-auto-tool-choice \
+        --reasoning-parser deepseek_v4 \
+        --trust-remote-code \
+        --enforce-eager \
+        --no-disable-hybrid-kv-cache-manager \
+        --speculative-config '{"num_speculative_tokens": 1, "method": "mtp"}' \
+        --kv-transfer-config \
+        '{"kv_connector": "MooncakeHybridConnector",
+          "kv_role": "kv_producer",
+          "kv_port": "36010",
+          "engine_id": "1",
+          "kv_connector_extra_config": {
+            "prefill": {
+              "dp_size": 4,
+              "tp_size": 1
+            },
+            "decode": {
+              "dp_size": 4,
+              "tp_size": 1
+            },
+            "ascend_local_comm_res_path": "/etc/hixlep"
+          }
+        }' \
+        --additional-config '{"enable_cpu_binding": true, "multistream_overlap_shared_expert": true}'
+    ```
+
+2. Prepare `run_decode.sh`.
+
+    ```bash
+    #!/usr/bin/env bash
+    source /root/.bashrc
+
+    nic_name="xxx"
+    local_ip="xx.xx.xx.1"
+
+    export HCCL_IF_IP=$local_ip
+    export GLOO_SOCKET_IFNAME=$nic_name
+    export TP_SOCKET_IFNAME=$nic_name
+    export HCCL_SOCKET_IFNAME=$nic_name
+    export HCCL_ALGO=level0:fullmesh
+    export VLLM_RPC_TIMEOUT=3600000
+    export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=30000
+    export HCCL_EXEC_TIMEOUT=2040
+    export HCCL_CONNECT_TIMEOUT=1200
+    export HCCL_BUFFSIZE=1024
+    export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+    export ASCEND_LOCAL_COMM_RES_PATH=/etc/hixlep/
+    export OMP_PROC_BIND=false
+    export OMP_NUM_THREADS=10
+    export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+    export TASK_QUEUE_ENABLE=1
+    export ASCEND_RT_VISIBLE_DEVICES=4,5,6,7
+
+    vllm serve /root/.cache/DeepSeek-V4-Flash \
+        --host $local_ip \
+        --port 9001 \
+        --data-parallel-size 4 \
+        --data-parallel-address $local_ip \
+        --data-parallel-rpc-port 12325 \
+        --tensor-parallel-size 1 \
+        --max-model-len 1048576 \
+        --max-num-batched-tokens 256 \
+        --served-model-name dsv4 \
+        --gpu-memory-utilization 0.92 \
+        --enable-expert-parallel \
+        --async-scheduling \
+        --max-num-seqs 56 \
+        --block-size 32 \
+        --no-enable-prefix-caching \
+        --tokenizer-mode deepseek_v4 \
+        --tool-call-parser deepseek_v4 \
+        --enable-auto-tool-choice \
+        --reasoning-parser deepseek_v4 \
+        --trust-remote-code \
+        --no-disable-hybrid-kv-cache-manager \
+        --compilation-config '{"cudagraph_mode": "FULL_DECODE_ONLY"}' \
+        --speculative-config '{"num_speculative_tokens": 1, "method": "mtp", "enforce_eager": false}' \
+        --kv-transfer-config \
+        '{"kv_connector": "MooncakeHybridConnector",
+          "kv_role": "kv_consumer",
+          "kv_port": "36010",
+          "engine_id": "1",
+          "kv_connector_extra_config": {
+            "prefill": {
+              "dp_size": 4,
+              "tp_size": 1
+            },
+            "decode": {
+              "dp_size": 4,
+              "tp_size": 1
+            },
+            "ascend_local_comm_res_path": "/etc/hixlep"
+          }
+        }' \
+        --additional-config '{"enable_cpu_binding": true, "recompute_scheduler_enable": true, "multistream_overlap_shared_expert": true}'
+    ```
+
+3. Start the Prefill and Decode services in separate terminals.
+
+    ```bash
+    # Prefill terminal
+    bash run_prefill.sh
+
+    # Decode terminal
+    bash run_decode.sh
+    ```
+
+4. Deploy the P-D disaggregation proxy.
+
+    Refer to [Prefill-Decode Disaggregation (Deepseek)](../features/pd_disaggregation_mooncake_multi_node.md) and configure the Prefill endpoint as `<local_ip>:9000` and the Decode endpoint as `<local_ip>:9001`.
+
 Key Parameter Descriptions:
 
 - `VLLM_ASCEND_ENABLE_FLASHCOMM1=1`: enables the communication optimization function on the prefill nodes.
 - `recompute_scheduler_enable: true`: enables the recomputation scheduler. When the KV Cache of the decode node is insufficient, requests will be sent to the prefill node to recompute the KV Cache. In the PD separation scenario, enable this configuration only on decode nodes.
 - `MooncakeHybridConnector`: the KV transfer connector used for PD separation, transferring KV Cache between prefill and decode nodes.
 - `enable_shared_expert_dp: true`: enables data parallelism for shared experts, applicable to MoE models.
+- On Ascend 950DT, `ascend_local_comm_res_path` specifies the local communication resource directory used by the KV connector. The directory must be available at the same path in the container.
 
 Deployment Verification:
 
@@ -859,7 +1062,7 @@ After the PD separation service is fully started, send a request through the pro
 
 Common Issues Tip: If you encounter issues with PD separation deployment, please refer to the [Public FAQ](https://docs.vllm.ai/projects/ascend/en/latest/faqs.html) for troubleshooting.
 
-#### 5.2.3 Ultra-Long Sequence Deployment
+#### 5.2.4 Ultra-Long Sequence Deployment
 
 For ultra-long sequence scenarios, support can be achieved by adjusting the PD (Prefill/Decode) ratio and the model parallelism strategy. For example, in a 1M sequence scenario, a 1\*4P-1\*4D ratio can be used, with the model parallelism set to DP4TP8 mode.
 
@@ -930,6 +1133,7 @@ Refer to [vllm benchmark](https://docs.vllm.ai/en/latest/contributing/) for more
 |High Throughput|1P1D deployment|32 (A3)|DeepSeek-V4-Flash-w8a8-mtp|dp16 tp1 on both P and D nodes; balanced latency and throughput|
 |Long Context (1M)|Single-Node (A3)|8 (A3)|DeepSeek-V4-Flash-w8a8-mtp|Use dp4 tp4 to balance memory capacity and compute efficiency|
 |Long Context (1M)|1P1D deployment|32 (A3)|DeepSeek-V4-Flash-w8a8-mtp|dp16 tp1 on both P and D nodes; balanced latency and throughput|
+|Long Context (1M)|1P1D deployment|8 (Ascend 950DT)|DeepSeek-V4-Flash (quantized)|Split one node into P and D groups; both groups use dp4 tp1|
 
 #### Table 2: Detailed Node Configuration
 
@@ -939,6 +1143,8 @@ Refer to [vllm benchmark](https://docs.vllm.ai/en/latest/contributing/) for more
 |Long Context (1M, A3)|Server / Single Machine|8|4|4|64|10240|1048576|1|
 |PD Separation (A3)|Server-P Node|8|4|4|16|8192|1048576|1|
 |PD Separation (A3)|Server-D Node|8|1|16|60|120|1048576|1|
+|PD Separation (Ascend 950DT)|Prefill Group|4|1|4|8|3072|1048576|1|
+|PD Separation (Ascend 950DT)|Decode Group|4|1|4|56|256|1048576|1|
 
 > For complete startup commands and parameter descriptions, please refer to the deployment examples in [Chapter 5](#5-online-service-deployment).
 
@@ -947,6 +1153,8 @@ Refer to [vllm benchmark](https://docs.vllm.ai/en/latest/contributing/) for more
 `max-model-len` and `max-num-seqs` need to be set according to the actual usage scenario. For other settings, please refer to the [Deployment](#5-online-service-deployment) chapter.
 
 Currently, we support 4K prefix cache hit in an experimental manner. You only need to change the value of --block-size from 128 to 32 in the service.
+
+The Ascend 950DT example already uses `--block-size 32`.
 
 ### 9.2 Tuning Guidelines
 
