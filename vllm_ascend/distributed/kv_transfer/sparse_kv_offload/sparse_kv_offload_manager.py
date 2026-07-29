@@ -5,6 +5,7 @@ from zlib import adler32
 import numpy as np
 import torch
 import torch_npu
+
 with contextlib.suppress(ImportError):
     # we should remove this after memfabric.offload is merged to master and available in ci machine.
     from memfabric_hybrid import offload
@@ -645,9 +646,9 @@ class SparseKVOffloadManager:
                 dtype=torch.int32,
                 device="cpu",
             )
-            .view(1, -1).
-            repeat(self.max_num_topk_rows, 1).
-            pin_memory()
+            .view(1, -1)
+            .repeat(self.max_num_topk_rows, 1)
+            .pin_memory()
             for _ in range(self.num_layers)
         ]
         self.lru_current_slots_cpu = torch.empty(
