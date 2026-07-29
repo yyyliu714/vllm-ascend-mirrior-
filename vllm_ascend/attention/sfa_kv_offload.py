@@ -352,6 +352,7 @@ class AscendSFAKVOffloadImpl(AscendSFAImpl):
         attn_metadata,
         actual_seq_lengths_query,
         actual_seq_lengths_key,
+        block_table=None,
     ):
         num_decodes = int(getattr(attn_metadata, "num_decodes", 0) or 0)
         num_decode_tokens = int(getattr(attn_metadata, "num_decode_tokens", 0) or 0)
@@ -370,6 +371,7 @@ class AscendSFAKVOffloadImpl(AscendSFAImpl):
                 attn_metadata,
                 actual_seq_lengths_query,
                 actual_seq_lengths_key,
+                block_table=block_table,
             )
 
         if attn_metadata.req_ids_tensor is None or attn_metadata.token_to_req is None:

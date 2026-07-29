@@ -1,5 +1,6 @@
 import contextlib
 import os
+import typing
 from zlib import adler32
 
 import numpy as np
@@ -8,7 +9,7 @@ import torch_npu
 
 with contextlib.suppress(ImportError):
     # we should remove this after memfabric.offload is merged to master and available in ci machine.
-    from memfabric_hybrid import offload
+    from memfabric_hybrid import offload  # type: ignore
 from vllm.config import VllmConfig
 from vllm.distributed import (
     get_tensor_model_parallel_rank,
@@ -155,8 +156,8 @@ def allocate_kv_cache_tensors_for_sparse_kv_offload(
     alignment: int,
     tp_rank: int,
     keep_device_kv_cache: bool,
-    npu_kv_cache_allocate_func: callable,
-) -> tuple[torch.Tensor | int]:
+    npu_kv_cache_allocate_func: typing.Callable,
+):
     if tp_rank == 0:
         [k_tensor_cpu, v_tensor_cpu] = empty_aligned_int8_cpu_tensors(
             [k_tensor_size, v_tensor_size],
@@ -183,13 +184,13 @@ def allocate_kv_cache_tensors_for_sparse_kv_offload(
 
 
 def reshape_kv_cache_tensors_for_sparse_kv_offload(
-    raw_cache_tensors: tuple[torch.Tensor | int],
+    raw_cache_tensors: tuple,
     current_kv_cache_spec: AttentionSpec,
     attn_backend: type[AttentionBackend],
     tp_rank: int,
     vllm_config: VllmConfig,
     sparse_kv_offload_config: SparseKVOffloadConfig,
-) -> tuple[torch.Tensor]:
+):
     raw_k_tensor, raw_v_tensor, raw_k_tensor_cpu, raw_v_tensor_cpu, sum_page_size_bytes = raw_cache_tensors
     assert sum_page_size_bytes % current_kv_cache_spec.page_size_bytes == 0
     num_blocks = sum_page_size_bytes // current_kv_cache_spec.page_size_bytes
@@ -409,7 +410,7 @@ class SparseKVOffloadManager:
 
     def _infer_group_block_sizes(
         self,
-        kv_cache_config: KVCacheConfig | None,
+        kv_cache_config: KVCacheConfig,
     ) -> int:
         assert len(kv_cache_config.kv_cache_groups) == 1, "Hybrid KV is not supported."
         kv_cache_spec = kv_cache_config.kv_cache_groups[0].kv_cache_spec
@@ -1056,7 +1057,7 @@ class SparseKVOffloadManager:
         )
 
 
-_SPARSE_KV_OFFLOAD_MANAGER: SparseKVOffloadManager = None
+_SPARSE_KV_OFFLOAD_MANAGER: SparseKVOffloadManager | None = None
 
 
 def init_sparse_kv_offload_manager(
