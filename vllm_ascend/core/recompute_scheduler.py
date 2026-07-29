@@ -21,7 +21,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from dataclasses import dataclass, fields
-from typing import cast
+from typing import Any, cast
 
 from vllm.config import SchedulerConfig, VllmConfig
 from vllm.distributed.ec_transfer.ec_connector.base import ECConnectorMetadata
@@ -50,6 +50,11 @@ from vllm.v1.request import Request, RequestStatus
 from vllm.v1.spec_decode.metrics import SpecDecodingStats
 from vllm.v1.utils import ConstantList, record_function_or_nullcontext
 
+from vllm_ascend.core.nonbsp_policy import NonBSPPolicyMixin
+from vllm_ascend.core.scheduler_diagnostics import (
+    diagnostics_enabled,
+    print_scheduler_summary,
+)
 from vllm_ascend.utils import vllm_version_is
 
 
@@ -96,10 +101,18 @@ class RecomputeSchedulerOutput(SchedulerOutput):
 
 class RecomputeScheduler(Scheduler):
     running: list[Request]
+    prefill_capacity_bound: bool
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.is_kv_producer = self.vllm_config.kv_transfer_config and self.vllm_config.kv_transfer_config.is_kv_producer
+
+    def _apply_load_balance_modifications(self) -> None:
+        """Apply optional scheduling-policy changes before running requests."""
+
+    def _can_admit_waiting_request(self, request: Request) -> bool:
+        """Return whether an optional policy allows this waiting request."""
+        return True
 
     def _update_waiting_for_remote_kv(self, request: Request) -> None:
         """
@@ -145,6 +158,18 @@ class RecomputeScheduler(Scheduler):
         )
         assert finished_reqs == [(request.request_id, request.client_index)]
 
+    def _free_request_and_get_transfer_params(
+        self,
+        request: Request,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        transfer_params = self._free_request(request)
+        if vllm_version_is("0.25.1"):
+            return cast(dict[str, Any] | None, transfer_params), None
+        return cast(
+            tuple[dict[str, Any] | None, dict[str, Any] | None],
+            transfer_params,
+        )
+
     def schedule(self, throttle_prefills: bool = False) -> RecomputeSchedulerOutput:
         self.current_step += 1
         # NOTE(woosuk) on the scheduling algorithm:
@@ -164,6 +189,8 @@ class RecomputeScheduler(Scheduler):
         preempted_reqs: list[Request] = []
         preempted_req_data: list[PreemptedRequestData] = []
         recomputed_reqs: list[RecomputeReqInfo] = []
+
+        self._apply_load_balance_modifications()
 
         req_to_new_blocks: dict[str, KVCacheBlocks] = {}
         num_scheduled_tokens: dict[str, int] = {}
@@ -460,6 +487,11 @@ class RecomputeScheduler(Scheduler):
                             "[RecomputeScheduler] %s is still in WAITING_FOR_REMOTE_KVS state.",
                             request_id,
                         )
+                    request_queue.pop_request()
+                    step_skipped_waiting.prepend_request(request)
+                    continue
+
+                if not self._can_admit_waiting_request(request):
                     request_queue.pop_request()
                     step_skipped_waiting.prepend_request(request)
                     continue
@@ -897,6 +929,8 @@ class RecomputeScheduler(Scheduler):
 
         with record_function_or_nullcontext("schedule: update_after_schedule"):
             self._update_after_schedule(scheduler_output)
+        if diagnostics_enabled(self.vllm_config):
+            print_scheduler_summary(self, scheduler_output)
         return scheduler_output
 
     def _build_kv_connector_meta(
@@ -1051,6 +1085,7 @@ class RecomputeScheduler(Scheduler):
             new_token_ids = generated_token_ids
             pooler_output = pooler_outputs[req_index] if pooler_outputs else None
             kv_transfer_params = None
+            ec_transfer_params = None
             status_before_stop = request.status
             num_output_tokens_before = len(request._output_token_ids)
 
@@ -1119,7 +1154,10 @@ class RecomputeScheduler(Scheduler):
                 finish_reason = request.get_finished_reason()
                 finished = self._handle_stopped_request(request)
                 if finished:
-                    kv_transfer_params = self._free_request(request)
+                    (
+                        kv_transfer_params,
+                        ec_transfer_params,
+                    ) = self._free_request_and_get_transfer_params(request)
 
                 if status_before_stop == RequestStatus.RUNNING:
                     stopped_running_reqs.add(request)
@@ -1137,6 +1175,9 @@ class RecomputeScheduler(Scheduler):
             prompt_logprobs_tensors = prompt_logprobs_dict.get(req_id)
             if new_token_ids or pooler_output is not None or kv_transfer_params or stopped:
                 # Add EngineCoreOutput for this Request.
+                transfer_output_kwargs: dict[str, Any] = {}
+                if not vllm_version_is("0.25.1"):
+                    transfer_output_kwargs["ec_transfer_params"] = ec_transfer_params
                 outputs[request.client_index].append(
                     EngineCoreOutput(
                         request_id=req_id,
@@ -1152,6 +1193,7 @@ class RecomputeScheduler(Scheduler):
                         trace_headers=request.trace_headers,
                         routed_experts=routed_experts,
                         num_nans_in_logits=request.num_nans_in_logits,
+                        **transfer_output_kwargs,
                     )
                 )
             else:
@@ -1244,3 +1286,11 @@ class RecomputeScheduler(Scheduler):
 class AsyncRecomputeScheduler(AsyncScheduler, RecomputeScheduler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+
+class NonBSPRecomputeScheduler(NonBSPPolicyMixin, RecomputeScheduler):
+    pass
+
+
+class AsyncNonBSPRecomputeScheduler(NonBSPPolicyMixin, AsyncRecomputeScheduler):
+    pass

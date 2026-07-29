@@ -3,7 +3,7 @@
 
 from collections import defaultdict
 from types import MethodType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from vllm.sampling_params import SamplingParams
 from vllm.v1.engine import EngineCoreOutput, FinishReason
@@ -110,3 +110,36 @@ def test_finish_recomputed_request_uses_normal_abort_cleanup():
             client_index=request.client_index,
         )
     ]
+
+
+def test_free_request_transfer_params_on_vllm_main():
+    scheduler = RecomputeScheduler.__new__(RecomputeScheduler)
+    request = MagicMock()
+    kv_transfer_params = {"kv": "params"}
+    ec_transfer_params = {"ec": "params"}
+    scheduler._free_request = MagicMock(return_value=(kv_transfer_params, ec_transfer_params))
+
+    with patch(
+        "vllm_ascend.core.recompute_scheduler.vllm_version_is",
+        return_value=False,
+    ):
+        result = scheduler._free_request_and_get_transfer_params(request)
+
+    assert result == (kv_transfer_params, ec_transfer_params)
+    scheduler._free_request.assert_called_once_with(request)
+
+
+def test_free_request_transfer_params_on_vllm_release():
+    scheduler = RecomputeScheduler.__new__(RecomputeScheduler)
+    request = MagicMock()
+    kv_transfer_params = {"kv": "params"}
+    scheduler._free_request = MagicMock(return_value=kv_transfer_params)
+
+    with patch(
+        "vllm_ascend.core.recompute_scheduler.vllm_version_is",
+        return_value=True,
+    ):
+        result = scheduler._free_request_and_get_transfer_params(request)
+
+    assert result == (kv_transfer_params, None)
+    scheduler._free_request.assert_called_once_with(request)
