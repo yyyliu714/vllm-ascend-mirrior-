@@ -614,7 +614,7 @@ class NPUWorker(WorkerBase):
                 logger.info_once(
                     "Sparse KV offload is enabled, enlarge total available memory to "
                     "%.2f GiB", GiB(self.available_kv_cache_memory_bytes), scope="local"
-                ) #
+                )
 
         return int(self.available_kv_cache_memory_bytes)
 

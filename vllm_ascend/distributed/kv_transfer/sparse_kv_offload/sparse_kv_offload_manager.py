@@ -4,7 +4,10 @@ from zlib import adler32
 import numpy as np
 import torch
 import torch_npu
-from memfabric_hybrid import offload
+try:
+    from memfabric_hybrid import offload
+except Exception:
+    pass
 from vllm.config import VllmConfig
 from vllm.distributed import (
     get_tensor_model_parallel_rank,
@@ -22,7 +25,7 @@ from vllm.v1.kv_cache_interface import (
 )
 from vllm.v1.utils import CpuGpuBuffer
 
-from vllm_ascend.ascend_config import get_ascend_config, SparseKVOffloadConfig
+from vllm_ascend.ascend_config import SparseKVOffloadConfig, get_ascend_config
 
 
 # Main BF16 cache:
@@ -50,7 +53,7 @@ def get_host_device_memory_usage_ratio(kv_cache_spec: dict[str, KVCacheSpec]) ->
     page_size_bytes_device = 0
     for kv_cache_spec in kv_cache_spec.values():
         assert isinstance(kv_cache_spec, KVCacheSpec)
-        if getattr(kv_cache_spec, 'store_on_host', False):
+        if getattr(kv_cache_spec, "store_on_host", False):
             page_size_bytes_host += kv_cache_spec.page_size_bytes
         else:
             page_size_bytes_device += kv_cache_spec.page_size_bytes
@@ -68,7 +71,7 @@ def allocate_kv_offload_topk_buffer_pair(
         decode_width += vllm_config.speculative_config.num_speculative_tokens
 
     topk_buffer_size = sparse_kv_offload_config.topk_buffer_size
-    num_kv_heads = 1 # sparse kv offload only support sfa(mla) now.
+    num_kv_heads = 1  # sparse kv offload only support sfa(mla) now.
     k_dim = vllm_config.model_config.hf_text_config.kv_lora_rank
     v_dim = vllm_config.model_config.hf_text_config.qk_rope_head_dim
     max_num_topk_rows = min(
@@ -79,14 +82,14 @@ def allocate_kv_offload_topk_buffer_pair(
     topk_buffer_v_size_bytes = max_num_topk_rows * topk_buffer_size * num_kv_heads * v_dim * torch.bfloat16.itemsize
     # NOTE make sure to allocate k+v together and split them after allocate.
     # Refer to the comment in empty_aligned_int8_cpu_tensors for reason.
-    topk_buffer_raw = torch.empty([topk_buffer_k_size_bytes + topk_buffer_v_size_bytes], dtype=torch.int8, device='npu')
+    topk_buffer_raw = torch.empty([topk_buffer_k_size_bytes + topk_buffer_v_size_bytes], dtype=torch.int8, device="npu")
     topk_buffer_k = (
         topk_buffer_raw[:topk_buffer_k_size_bytes]
         .view(torch.bfloat16)
         .view([max_num_topk_rows, topk_buffer_size, num_kv_heads, k_dim])
     )
     topk_buffer_v = (
-        topk_buffer_raw[topk_buffer_k_size_bytes:topk_buffer_k_size_bytes + topk_buffer_v_size_bytes]
+        topk_buffer_raw[topk_buffer_k_size_bytes : topk_buffer_k_size_bytes + topk_buffer_v_size_bytes]
         .view(torch.bfloat16)
         .view([max_num_topk_rows, topk_buffer_size, num_kv_heads, v_dim])
     )
@@ -98,28 +101,16 @@ def allocate_kv_offload_topk_profile_buffers(
     vllm_config: VllmConfig,
     sparse_kv_offload_config: SparseKVOffloadConfig,
 ) -> list[tuple[torch.Tensor, torch.Tensor]]:
-    num_offload_layers = sum(
-        bool(getattr(spec, "store_on_host", False))
-        for spec in kv_cache_spec.values()
-    )
+    num_offload_layers = sum(bool(getattr(spec, "store_on_host", False)) for spec in kv_cache_spec.values())
     if num_offload_layers == 0:
-        raise RuntimeError(
-            "Sparse KV offload profile did not find any host-resident SFA "
-            "KV cache layers."
-        )
+        raise RuntimeError("Sparse KV offload profile did not find any host-resident SFA KV cache layers.")
 
     buffers = [
-        allocate_kv_offload_topk_buffer_pair(vllm_config, sparse_kv_offload_config)
-        for _ in range(num_offload_layers)
+        allocate_kv_offload_topk_buffer_pair(vllm_config, sparse_kv_offload_config) for _ in range(num_offload_layers)
     ]
-    buffer_bytes = sum(
-        tensor.numel() * tensor.element_size()
-        for buffer_pair in buffers
-        for tensor in buffer_pair
-    )
+    buffer_bytes = sum(tensor.numel() * tensor.element_size() for buffer_pair in buffers for tensor in buffer_pair)
     logger.info_once(
-        "Sparse KV offload reserved %.2f GiB of KV offload topk buffers across %d "
-        "layers for profile run.",
+        "Sparse KV offload reserved %.2f GiB of KV offload topk buffers across %d layers for profile run.",
         buffer_bytes / (1 << 30),
         num_offload_layers,
     )
@@ -151,7 +142,7 @@ def empty_aligned_int8_cpu_tensors(
     base_offset = base_addr - raw_tensor.data_ptr()
     allocate_tensors = []
     for size, chunk_num in zip(sizes, chunk_nums):
-        allocate_tensors.append(raw_tensor[base_offset:base_offset + size])
+        allocate_tensors.append(raw_tensor[base_offset : base_offset + size])
         base_offset += chunk_num * alignment
     return allocate_tensors
 
@@ -233,9 +224,7 @@ def reshape_kv_cache_tensors_for_sparse_kv_offload(
         k_cache_cpu = None
         v_cache_cpu = None
 
-    topk_buffer_k, topk_buffer_v = (
-        allocate_kv_offload_topk_buffer_pair(vllm_config, sparse_kv_offload_config)
-    )
+    topk_buffer_k, topk_buffer_v = allocate_kv_offload_topk_buffer_pair(vllm_config, sparse_kv_offload_config)
     return (k_cache, v_cache, k_cache_cpu, v_cache_cpu, topk_buffer_k, topk_buffer_v)
 
 
@@ -258,9 +247,7 @@ def update_sparse_kv_offload_metadata(
     effective_num_reqs = min(num_reqs, len(req_ids))
     req_id_values = np.asarray(
         [
-            adler32(req_id.encode("utf-8"))
-            if isinstance(req_id, str)
-            else row + 1
+            adler32(req_id.encode("utf-8")) if isinstance(req_id, str) else row + 1
             for row, req_id in enumerate(req_ids[:effective_num_reqs])
         ],
         dtype=np.int64,
@@ -294,9 +281,7 @@ def prepare_sparse_kv_offload_mtp_dummy_metadata(
     if req_ids_buffer is None or token_to_req_buffer is None:
         raise RuntimeError("Sparse KV offload metadata buffers are not initialized")
 
-    query_lens = np.diff(
-        query_start_loc_cpu[: num_reqs + 1].numpy()
-    ).astype(np.int32, copy=False)
+    query_lens = np.diff(query_start_loc_cpu[: num_reqs + 1].numpy()).astype(np.int32, copy=False)
     token_to_req = np.repeat(np.arange(num_reqs, dtype=np.int32), query_lens)
     if token_to_req.shape[0] < num_tokens:
         token_to_req = np.pad(token_to_req, (0, num_tokens - token_to_req.shape[0]))
@@ -314,7 +299,7 @@ def prepare_sparse_kv_offload_mtp_dummy_metadata(
 class SparseKVOffloadManager:
     """
     A manager responsible to the Sparse KV cache Offload.
-    It enlarge the availble memory that scheduler can see,
+    It enlarge the available memory that scheduler can see,
     so we can schedule longer max_model_len or larger decode batch size.
     No more scheduling logic: we reuse the original block_table/slot_mapping.
     """
@@ -353,13 +338,13 @@ class SparseKVOffloadManager:
         self.block_table_cpu = torch.zeros(
             [self.max_num_reqs, max_block_num],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.block_table_expanded_cpu = torch.empty(
             [self.max_num_topk_rows, max_block_num],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self._npu_runtime = torch_npu.npu
@@ -367,8 +352,9 @@ class SparseKVOffloadManager:
         self._build_cpp()
 
         logger.info(
-            f"SparseKVOffloadManager start init CPU KV pool with {sparse_kv_offload_config.dram_size_per_dp_GB} "
-            "GB dram per dp group, it might be time consuming, please wait."
+            f"SparseKVOffloadManager start init CPU KV pool with %s "
+            "GB dram per dp group, it might be time consuming, please wait.",
+            sparse_kv_offload_config.dram_size_per_dp_GB
         )
         config = offload.OffloadConfig()
         config.device_id = torch_npu.npu.current_device()
@@ -391,11 +377,11 @@ class SparseKVOffloadManager:
         torch_npu_include = os.path.join(torch_npu_path, "include")
         torch_npu_lib_path = os.path.join(torch_npu_path, "lib")
         os.environ["TORCH_EXTENSIONS_ALWAYS_BUILD"] = "1"
-        os.environ['CXX'] = 'clang++'
-        os.environ['CC'] = 'clang'
+        os.environ['CXX'] = "clang++"
+        os.environ['CC'] = "clang"
         abs_path = os.path.dirname(os.path.abspath(__file__))
         src_path = os.path.join(abs_path, "sparse_kv_offload.cpp")
-        logger.info_once(f'Sparse KV offload build cpp utils from src: {src_path}')
+        logger.info_once(f"Sparse KV offload build cpp utils from src: {src_path}")
         self.sparse_kv_offload_cpp = torch.utils.cpp_extension.load(
             name="sparse_kv_offload",
             sources=[src_path],
@@ -435,17 +421,13 @@ class SparseKVOffloadManager:
         return tuple(cache_or_caches)
 
     def _register_offload_layers(self, kv_caches: dict[str, torch.Tensor]) -> None:
-        self.offload_layer_names = [
-            layer_name for layer_name in kv_caches
-            if 'indexer' not in layer_name
-        ]
+        self.offload_layer_names = [layer_name for layer_name in kv_caches if "indexer" not in layer_name]
         if not self.offload_layer_names:
             raise ValueError("Sparse KV offload did not find SFA KV cache layers.")
 
         self.num_layers = len(self.offload_layer_names)
         self.layer_name_to_offload_id = {
-            layer_name: layer_id
-            for layer_id, layer_name in enumerate(self.offload_layer_names)
+            layer_name: layer_id for layer_id, layer_name in enumerate(self.offload_layer_names)
         }
 
         logger.info_once(
@@ -520,19 +502,11 @@ class SparseKVOffloadManager:
         # and decode can produce up to max_num_tokens rows.
         d2h_descriptor_rows = self.max_num_tokens * 2
         device = self.topk_buffers_k[0].device
-        self.d2h_src_ptrs_npu = torch.empty(
-            d2h_descriptor_rows, dtype=torch.int64, device=device
-        )
-        self.d2h_dst_ptrs_npu = torch.empty(
-            d2h_descriptor_rows, dtype=torch.int64, device=device
-        )
-        self.d2h_lengths_npu = torch.empty(
-            d2h_descriptor_rows, dtype=torch.int32, device=device
-        )
+        self.d2h_src_ptrs_npu = torch.empty(d2h_descriptor_rows, dtype=torch.int64, device=device)
+        self.d2h_dst_ptrs_npu = torch.empty(d2h_descriptor_rows, dtype=torch.int64, device=device)
+        self.d2h_lengths_npu = torch.empty(d2h_descriptor_rows, dtype=torch.int32, device=device)
         self.d2h_size_npu = torch.empty(1, dtype=torch.int32, device=device)
-        self.d2h_token_indices_npu = torch.arange(
-            self.max_num_tokens, dtype=torch.int64, device=device
-        )
+        self.d2h_token_indices_npu = torch.arange(self.max_num_tokens, dtype=torch.int64, device=device)
 
         pages_per_row = self.topk_buffer_size // self.block_size
         self.current_slots_npu = torch.empty(
@@ -545,9 +519,7 @@ class SparseKVOffloadManager:
             dtype=torch.int32,
             device=device,
         ).view(self.max_num_topk_rows, pages_per_row)
-        self.resident_query_lens_npu = torch.arange(
-            1, self.max_num_topk_rows + 1, dtype=torch.int32, device=device
-        )
+        self.resident_query_lens_npu = torch.arange(1, self.max_num_topk_rows + 1, dtype=torch.int32, device=device)
         self.resident_seq_lens_npu = torch.full(
             (self.max_num_topk_rows,),
             self.topk_buffer_size,
@@ -561,9 +533,9 @@ class SparseKVOffloadManager:
         self.gvas_k_bases: list[int] = []
         self.gvas_v_bases: list[int] = []
         self.cpu_block_lens: list[tuple[int, int]] = []
-        gvas_k_tensor = torch.zeros([self.num_layers], dtype=torch.int64, device='npu')
-        gvas_v_tensor = torch.zeros([self.num_layers], dtype=torch.int64, device='npu')
-        cpu_block_lens_tensor = torch.zeros([self.num_layers, 2], dtype=torch.int64, device='npu')
+        gvas_k_tensor = torch.zeros([self.num_layers], dtype=torch.int64, device="npu")
+        gvas_v_tensor = torch.zeros([self.num_layers], dtype=torch.int64, device="npu")
+        cpu_block_lens_tensor = torch.zeros([self.num_layers, 2], dtype=torch.int64, device="npu")
         if self.tp_rank == 0:
             for layer_id in range(self.num_layers):
                 k_cpu = self.k_caches_cpu[layer_id]
@@ -582,38 +554,60 @@ class SparseKVOffloadManager:
         for layer_id in range(self.num_layers):
             self.gvas_k_bases.append(gvas_k_tensor[layer_id].item())
             self.gvas_v_bases.append(gvas_v_tensor[layer_id].item())
-            self.cpu_block_lens.append((
-                cpu_block_lens_tensor[layer_id, 0].item(),
-                cpu_block_lens_tensor[layer_id, 1].item(),
-            ))
+            self.cpu_block_lens.append(
+                (
+                    cpu_block_lens_tensor[layer_id, 0].item(),
+                    cpu_block_lens_tensor[layer_id, 1].item(),
+                )
+            )
 
         gvas_buffer_offset = 0
-        gvas_buffer_size_bytes = self.max_num_topk_rows * self.topk * 2 * 8 # 2: k+v, 8: int64
+        gvas_buffer_size_bytes = self.max_num_topk_rows * self.topk * 2 * 8  # 2: k+v, 8: int64
         addr_buffer_offset = gvas_buffer_offset + gvas_buffer_size_bytes
         addr_buffer_size_bytes = self.max_num_topk_rows * self.topk * 2 * 8
         size_buffer_offset = addr_buffer_offset + addr_buffer_size_bytes
-        size_buffer_size_bytes = self.max_num_topk_rows * self.topk * 2 * 4 # 2: k+v, 4: int32
+        size_buffer_size_bytes = self.max_num_topk_rows * self.topk * 2 * 4  # 2: k+v, 4: int32
         num_tokens_buffer_offset = size_buffer_offset + size_buffer_size_bytes
-        num_tokens_buffer_size_bytes = 4 # 1 * int32
-        sparse_copy_args_buffer_size_bytes = gvas_buffer_size_bytes + addr_buffer_size_bytes + size_buffer_size_bytes + num_tokens_buffer_size_bytes
-        self.sparse_copy_args_buffer_cpu = torch.zeros([sparse_copy_args_buffer_size_bytes], dtype=torch.int8, device='cpu', pin_memory=True)
-        self.sparse_copy_args_buffer_npu = torch.zeros([sparse_copy_args_buffer_size_bytes], dtype=torch.int8, device='npu')
+        num_tokens_buffer_size_bytes = 4  # 1 * int32
+        sparse_copy_args_buffer_size_bytes = (
+            gvas_buffer_size_bytes + addr_buffer_size_bytes + size_buffer_size_bytes + num_tokens_buffer_size_bytes
+        )
+        self.sparse_copy_args_buffer_cpu = torch.zeros(
+            [sparse_copy_args_buffer_size_bytes], dtype=torch.int8, device="cpu", pin_memory=True
+        )
+        self.sparse_copy_args_buffer_npu = torch.zeros(
+            [sparse_copy_args_buffer_size_bytes], dtype=torch.int8, device="npu"
+        )
 
-        self.gvas_buffer_cpu = self.sparse_copy_args_buffer_cpu[gvas_buffer_offset:gvas_buffer_offset + gvas_buffer_size_bytes].view(torch.int64)
-        self.addr_buffer_cpu = self.sparse_copy_args_buffer_cpu[addr_buffer_offset:addr_buffer_offset + addr_buffer_size_bytes].view(torch.int64)
-        self.size_buffer_cpu = self.sparse_copy_args_buffer_cpu[size_buffer_offset:size_buffer_offset + size_buffer_size_bytes].view(torch.int32)
-        self.num_tokens_buffer_cpu = \
-            self.sparse_copy_args_buffer_cpu[num_tokens_buffer_offset:num_tokens_buffer_offset + num_tokens_buffer_size_bytes].view(torch.int32)
+        self.gvas_buffer_cpu = self.sparse_copy_args_buffer_cpu[
+            gvas_buffer_offset:gvas_buffer_offset + gvas_buffer_size_bytes
+        ].view(torch.int64)
+        self.addr_buffer_cpu = self.sparse_copy_args_buffer_cpu[
+            addr_buffer_offset:addr_buffer_offset + addr_buffer_size_bytes
+        ].view(torch.int64)
+        self.size_buffer_cpu = self.sparse_copy_args_buffer_cpu[
+            size_buffer_offset:size_buffer_offset + size_buffer_size_bytes
+        ].view(torch.int32)
+        self.num_tokens_buffer_cpu = self.sparse_copy_args_buffer_cpu[
+            num_tokens_buffer_offset:num_tokens_buffer_offset + num_tokens_buffer_size_bytes
+        ].view(torch.int32)
         assert self.gvas_buffer_cpu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
         assert self.addr_buffer_cpu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
         assert self.size_buffer_cpu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
         assert self.num_tokens_buffer_cpu.shape == torch.Size([1])
 
-        self.gvas_buffer_npu = self.sparse_copy_args_buffer_npu[gvas_buffer_offset:gvas_buffer_offset + gvas_buffer_size_bytes].view(torch.int64)
-        self.addr_buffer_npu = self.sparse_copy_args_buffer_npu[addr_buffer_offset:addr_buffer_offset + addr_buffer_size_bytes].view(torch.int64)
-        self.size_buffer_npu = self.sparse_copy_args_buffer_npu[size_buffer_offset:size_buffer_offset + size_buffer_size_bytes].view(torch.int32)
-        self.num_tokens_buffer_npu = \
-            self.sparse_copy_args_buffer_npu[num_tokens_buffer_offset:num_tokens_buffer_offset + num_tokens_buffer_size_bytes].view(torch.int32)
+        self.gvas_buffer_npu = self.sparse_copy_args_buffer_npu[
+            gvas_buffer_offset:gvas_buffer_offset + gvas_buffer_size_bytes
+        ].view(torch.int64)
+        self.addr_buffer_npu = self.sparse_copy_args_buffer_npu[
+            addr_buffer_offset:addr_buffer_offset + addr_buffer_size_bytes
+        ].view(torch.int64)
+        self.size_buffer_npu = self.sparse_copy_args_buffer_npu[
+            size_buffer_offset:size_buffer_offset + size_buffer_size_bytes
+        ].view(torch.int32)
+        self.num_tokens_buffer_npu = self.sparse_copy_args_buffer_npu[
+            num_tokens_buffer_offset:num_tokens_buffer_offset + num_tokens_buffer_size_bytes
+        ].view(torch.int32)
         assert self.gvas_buffer_npu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
         assert self.addr_buffer_npu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
         assert self.size_buffer_npu.shape == torch.Size([self.max_num_topk_rows * self.topk * 2])
@@ -624,108 +618,136 @@ class SparseKVOffloadManager:
         self.lru_topk_indices_cpu = torch.empty(
             [self.max_num_topk_rows, self.topk],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.lru_token_to_req_cpu = torch.empty(
             [self.max_num_topk_rows],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
-        self.lru_slot_to_token_cpu_list = [torch.full(
-            [self.max_num_topk_rows, self.topk_buffer_size],
-            -1,
-            dtype=torch.int32,
-            device='cpu',
-            pin_memory=True,
-        ) for _ in range(self.num_layers)]
-        self.lru_slots_cpu_list = [torch.arange(
-            self.topk_buffer_size,
-            dtype=torch.int32,
-            device='cpu',
-        ).view(1, -1).repeat(self.max_num_topk_rows, 1).pin_memory() for _ in range(self.num_layers)]
+        self.lru_slot_to_token_cpu_list = [
+            torch.full(
+                [self.max_num_topk_rows, self.topk_buffer_size],
+                -1,
+                dtype=torch.int32,
+                device="cpu",
+                pin_memory=True,
+            )
+            for _ in range(self.num_layers)
+        ]
+        self.lru_slots_cpu_list = [
+            torch.arange(
+                self.topk_buffer_size,
+                dtype=torch.int32,
+                device="cpu",
+            ).view(1, -1).repeat(self.max_num_topk_rows, 1).pin_memory()
+            for _ in range(self.num_layers)
+        ]
         self.lru_current_slots_cpu = torch.empty(
             [self.max_num_topk_rows, self.topk],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
-        self.lru_miss_count_cpu_list = [torch.empty(
-            [self.max_num_topk_rows],
-            dtype=torch.int32,
-            device='cpu',
-            pin_memory=True,
-        ) for _ in range(self.num_layers)]
-        self.lru_miss_tokens_cpu_list = [torch.empty(
-            [self.max_num_topk_rows, self.topk],
-            dtype=torch.int32,
-            device='cpu',
-            pin_memory=True,
-        ) for _ in range(self.num_layers)]
-        self.lru_miss_slots_cpu_list = [torch.empty(
-            [self.max_num_topk_rows, self.topk],
-            dtype=torch.int32,
-            device='cpu',
-            pin_memory=True,
-        ) for _ in range(self.num_layers)]
-        self.lru_req_ids_cpu = torch.empty([self.max_num_topk_rows], dtype=torch.int64, device='cpu', pin_memory=True)
+        self.lru_miss_count_cpu_list = [
+            torch.empty(
+                [self.max_num_topk_rows],
+                dtype=torch.int32,
+                device="cpu",
+                pin_memory=True,
+            )
+            for _ in range(self.num_layers)
+        ]
+        self.lru_miss_tokens_cpu_list = [
+            torch.empty(
+                [self.max_num_topk_rows, self.topk],
+                dtype=torch.int32,
+                device="cpu",
+                pin_memory=True,
+            )
+            for _ in range(self.num_layers)
+        ]
+        self.lru_miss_slots_cpu_list = [
+            torch.empty(
+                [self.max_num_topk_rows, self.topk],
+                dtype=torch.int32,
+                device="cpu",
+                pin_memory=True,
+            )
+            for _ in range(self.num_layers)
+        ]
+        self.lru_req_ids_cpu = torch.empty([self.max_num_topk_rows], dtype=torch.int64, device="cpu", pin_memory=True)
         self.lru_stable_prefix_lens_cpu = torch.empty(
             [self.max_num_topk_rows],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
-        self.lru_last_req_ids_cpu_list = [torch.full(
-            [self.max_num_topk_rows],
-            -1,
-            dtype=torch.int64,
-            device='cpu',
-            pin_memory=True,
-        ) for _  in range(self.num_layers)]
+        self.lru_last_req_ids_cpu_list = [
+            torch.full(
+                [self.max_num_topk_rows],
+                -1,
+                dtype=torch.int64,
+                device="cpu",
+                pin_memory=True,
+            )
+            for _  in range(self.num_layers)
+        ]
         self.lru_token_mark_workspace = torch.zeros(
             [self.lru_workspace_threads, self.max_model_len],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.lru_token_pos_workspace = torch.full(
             [self.lru_workspace_threads, self.max_model_len],
             -1,
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.lru_slot_workspace = torch.empty(
             [self.lru_workspace_threads, self.topk_buffer_size * 3],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.lru_miss_position_workspace = torch.empty(
             [self.lru_workspace_threads, self.topk],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
         self.lru_epochs = torch.zeros(
             [self.lru_workspace_threads],
             dtype=torch.int32,
-            device='cpu',
+            device="cpu",
             pin_memory=True,
         )
 
         self.lru_req_ids_ptr = self.lru_req_ids_cpu.data_ptr()
         self.lru_stable_prefix_lens_ptr = self.lru_stable_prefix_lens_cpu.data_ptr()
-        self.lru_last_req_ids_ptrs = [lru_last_req_ids_cpu.data_ptr() for lru_last_req_ids_cpu in self.lru_last_req_ids_cpu_list]
+        self.lru_last_req_ids_ptrs = [
+            lru_last_req_ids_cpu.data_ptr() for lru_last_req_ids_cpu in self.lru_last_req_ids_cpu_list
+        ]
         self.lru_topk_indices_ptr = self.lru_topk_indices_cpu.data_ptr()
         self.lru_token_to_req_ptr = self.lru_token_to_req_cpu.data_ptr()
-        self.lru_slot_to_token_ptrs = [lru_slot_to_token_cpu.data_ptr() for lru_slot_to_token_cpu in self.lru_slot_to_token_cpu_list]
+        self.lru_slot_to_token_ptrs = [
+            lru_slot_to_token_cpu.data_ptr() for lru_slot_to_token_cpu in self.lru_slot_to_token_cpu_list
+        ]
         self.lru_slots_ptrs = [lru_slots_cpu.data_ptr() for lru_slots_cpu in self.lru_slots_cpu_list]
         self.lru_current_slots_ptr = self.lru_current_slots_cpu.data_ptr()
-        self.lru_miss_count_ptrs = [lru_miss_count_cpu.data_ptr() for lru_miss_count_cpu in self.lru_miss_count_cpu_list]
-        self.lru_miss_tokens_ptrs = [lru_miss_tokens_cpu.data_ptr() for lru_miss_tokens_cpu in self.lru_miss_tokens_cpu_list]
-        self.lru_miss_slots_ptrs = [lru_miss_slots_cpu.data_ptr() for lru_miss_slots_cpu in self.lru_miss_slots_cpu_list]
+        self.lru_miss_count_ptrs = [
+            lru_miss_count_cpu.data_ptr() for lru_miss_count_cpu in self.lru_miss_count_cpu_list
+        ]
+        self.lru_miss_tokens_ptrs = [
+            lru_miss_tokens_cpu.data_ptr() for lru_miss_tokens_cpu in self.lru_miss_tokens_cpu_list
+        ]
+        self.lru_miss_slots_ptrs = [
+            lru_miss_slots_cpu.data_ptr() for lru_miss_slots_cpu in self.lru_miss_slots_cpu_list
+        ]
         self.lru_token_mark_workspace_ptr = self.lru_token_mark_workspace.data_ptr()
         self.lru_token_pos_workspace_ptr = self.lru_token_pos_workspace.data_ptr()
         self.lru_slot_workspace_ptr = self.lru_slot_workspace.data_ptr()
@@ -777,16 +799,11 @@ class SparseKVOffloadManager:
                 f"got {token_count}, capacity={self.max_num_tokens}"
             )
 
-        num_k_slots = (
-            k_cache_cpu.numel() * k_cache_cpu.element_size() // self.token_size_bytes_k
-        )
-        num_v_slots = (
-            v_cache_cpu.numel() * v_cache_cpu.element_size() // self.token_size_bytes_v
-        )
+        num_k_slots = (k_cache_cpu.numel() * k_cache_cpu.element_size() // self.token_size_bytes_k)
+        num_v_slots = (v_cache_cpu.numel() * v_cache_cpu.element_size() // self.token_size_bytes_v)
         if num_k_slots != num_v_slots or num_k_slots <= 0:
             raise ValueError(
-                "Sparse KV offload CPU K/V pools have incompatible token capacities: "
-                f"k={num_k_slots}, v={num_v_slots}"
+                f"Sparse KV offload CPU K/V pools have incompatible token capacities: k={num_k_slots}, v={num_v_slots}"
             )
         valid = (slots >= 0) & (slots < num_k_slots)
         safe_slots = slots.clamp(min=0, max=num_k_slots - 1)
@@ -816,9 +833,7 @@ class SparseKVOffloadManager:
         self.d2h_dst_ptrs_npu[:token_count].copy_(dst_k)
         self.d2h_dst_ptrs_npu[token_count : 2 * token_count].copy_(dst_v)
         self.d2h_lengths_npu[:token_count].fill_(self.token_size_bytes_k)
-        self.d2h_lengths_npu[token_count : 2 * token_count].fill_(
-            self.token_size_bytes_v
-        )
+        self.d2h_lengths_npu[token_count : 2 * token_count].fill_(self.token_size_bytes_v)
         self.d2h_lengths_npu[:token_count].masked_fill_(~valid, 0)
         self.d2h_lengths_npu[token_count : 2 * token_count].masked_fill_(~valid, 0)
         self.d2h_size_npu.fill_(2 * token_count)
@@ -860,8 +875,7 @@ class SparseKVOffloadManager:
                 # spec decode case, expand block_table to actual num decode tokens.
                 token_to_req_cpu = self.lru_token_to_req_cpu[:num_tokens]
                 token_to_req_cpu.copy_(token_to_req_npu[:num_tokens], non_blocking=capturing)
-                block_table_expanded = torch.index_select(
-                    block_table, 0, token_to_req_npu[:num_tokens].to(torch.int64))
+                block_table_expanded = torch.index_select(block_table, 0, token_to_req_npu[:num_tokens].to(torch.int64))
                 self.block_table_expanded_cpu[:num_tokens].copy_(block_table_expanded, non_blocking=capturing)
             else:
                 self.block_table_cpu[:num_reqs].copy_(block_table, non_blocking=capturing)

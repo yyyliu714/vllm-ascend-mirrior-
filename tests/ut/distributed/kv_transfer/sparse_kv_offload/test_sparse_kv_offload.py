@@ -21,7 +21,7 @@ class TestHostDeviceMemoryRatio(unittest.TestCase):
     ):
         kv_cache_specs = {}
         for layer_id in range(num):
-            name = f'model.layers.{layer_id}.{name_suffix}'
+            name = f"model.layers.{layer_id}.{name_suffix}"
             spec = spec_type(**kwargs)
             kv_cache_specs[name] = spec
         return kv_cache_specs
@@ -35,24 +35,24 @@ class TestHostDeviceMemoryRatio(unittest.TestCase):
         mla_specs = self.gen_kv_cache_specs(
             AscendMLAAttentionSpec,
             4,
-            'self_attn.attn',
+            "self_attn.attn",
             block_size=128,
             num_kv_heads=1,
             head_size=576,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             cache_sparse_sfa_c8=False,
             store_on_host=True,
         )
         indexer_specs = self.gen_kv_cache_specs(
             AscendSFAIndexerCacheSpec,
             4,
-            'self_attn.indexer.k_cache',
+            "self_attn.indexer.k_cache",
             block_size=128,
             num_kv_heads=1,
             head_size=128,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             scale_dim=0,
             scale_dtype=torch.int8,
             cache_sparse_li_c8=False,
@@ -71,24 +71,24 @@ class TestHostDeviceMemoryRatio(unittest.TestCase):
         mla_specs = self.gen_kv_cache_specs(
             AscendMLAAttentionSpec,
             4,
-            'self_attn.attn',
+            "self_attn.attn",
             block_size=128,
             num_kv_heads=1,
             head_size=576,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             cache_sparse_sfa_c8=False,
             store_on_host=True,
         )
         indexer_specs = self.gen_kv_cache_specs(
             AscendSFAIndexerCacheSpec,
             1,
-            'self_attn.indexer.k_cache',
+            "self_attn.indexer.k_cache",
             block_size=128,
             num_kv_heads=1,
             head_size=128,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             scale_dim=0,
             scale_dtype=torch.int8,
             cache_sparse_li_c8=False,
@@ -107,24 +107,24 @@ class TestHostDeviceMemoryRatio(unittest.TestCase):
         mla_specs = self.gen_kv_cache_specs(
             AscendMLAAttentionSpec,
             4,
-            'self_attn.attn',
+            "self_attn.attn",
             block_size=128,
             num_kv_heads=1,
             head_size=576,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             cache_sparse_sfa_c8=False,
             store_on_host=True,
         )
         indexer_specs = self.gen_kv_cache_specs(
             AscendSFAIndexerCacheSpec,
             1,
-            'self_attn.indexer.k_cache',
+            "self_attn.indexer.k_cache",
             block_size=128,
             num_kv_heads=1,
             head_size=128,
             dtype=torch.int8,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             scale_dim=1,
             scale_dtype=torch.float16,
             cache_sparse_li_c8=True,
@@ -141,24 +141,24 @@ class TestHostDeviceMemoryRatio(unittest.TestCase):
         mla_specs = self.gen_kv_cache_specs(
             AscendMLAAttentionSpec,
             4,
-            'self_attn.attn',
+            "self_attn.attn",
             block_size=128,
             num_kv_heads=1,
             head_size=576,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             cache_sparse_sfa_c8=False,
             store_on_host=False,
         )
         indexer_specs = self.gen_kv_cache_specs(
             AscendSFAIndexerCacheSpec,
             1,
-            'self_attn.indexer.k_cache',
+            "self_attn.indexer.k_cache",
             block_size=128,
             num_kv_heads=1,
             head_size=128,
             dtype=torch.bfloat16,
-            cache_dtype_str='bfloat16',
+            cache_dtype_str="bfloat16",
             scale_dim=0,
             scale_dtype=torch.int8,
             cache_sparse_li_c8=False,

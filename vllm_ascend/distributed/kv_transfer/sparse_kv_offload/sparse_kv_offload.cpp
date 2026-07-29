@@ -20,17 +20,17 @@
 #include <pthread.h>
 
 #if defined(__GNUC__) || defined(__clang__)
-#define HOT_FUNCTION __attribute__((hot))
-#define FORCE_INLINE inline __attribute__((always_inline))
-#define LIKELY(x) __builtin_expect(!!(x), 1)
-#define UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define RESTRICT __restrict__
+    #define HOT_FUNCTION __attribute__((hot))
+    #define FORCE_INLINE inline __attribute__((always_inline))
+    #define LIKELY(x) __builtin_expect(!!(x), 1)
+    #define UNLIKELY(x) __builtin_expect(!!(x), 0)
+    #define RESTRICT __restrict__
 #else
-#define HOT_FUNCTION
-#define FORCE_INLINE inline
-#define LIKELY(x) (x)
-#define UNLIKELY(x) (x)
-#define RESTRICT
+    #define HOT_FUNCTION
+    #define FORCE_INLINE inline
+    #define LIKELY(x) (x)
+    #define UNLIKELY(x) (x)
+    #define RESTRICT
 #endif
 
 constexpr int32_t EPOCH_RESET_THRESHOLD = 1 << 30;
@@ -411,6 +411,9 @@ compute_lru_resident_addrs(
             }
             const int32_t offset_in_block = token % block_size;
             const int32_t block_indice = block_table_ptr[req_idx * max_num_blocks + block_id];
+            if (block_indice < 0) {
+                continue;
+            }
             const int64_t gvas_k =
                 gvas_k_base + block_indice * block_size_bytes_k + offset_in_block * token_size_bytes_k;
             const int64_t gvas_v =

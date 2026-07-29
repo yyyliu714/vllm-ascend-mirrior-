@@ -13,7 +13,7 @@ For for information about Layerwise KV Cache Offload and Sparse KV Cache Offload
 
 - Sparse KV Cache Offload only support sparse attention based model, such as [GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) and [DeepSeek-V3.2](https://huggingface.co/deepseek-ai/DeepSeek-V3.2).
 - Currently Sparse KV Cache Offload only support PD disagregate scenario, and it can be only used in D node.
-- Currently Sparse KV Cache Offload only support Tensor Parallel (TP).
+- Currently Sparse KV Cache Offload only support Tensor Parallel (TP). Context Parallel (CP) and Pipeline Parallel (PP) are not supported now.
 
 Some other features that can be used together with Sparse KV Cache Offload are as follows:
 

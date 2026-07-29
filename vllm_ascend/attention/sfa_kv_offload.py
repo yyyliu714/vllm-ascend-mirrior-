@@ -28,7 +28,6 @@ from vllm.forward_context import (
 )
 from vllm.logger import logger
 
-import vllm_ascend.envs as envs_ascend
 from vllm_ascend.ascend_config import get_ascend_config
 from vllm_ascend.attention.attention_v1 import AscendAttentionState
 from vllm_ascend.attention.sfa_v1 import (
@@ -176,8 +175,7 @@ class AscendSFAKVOffloadImpl(AscendSFAImpl):
 
     def _resolve_preprocess_type(self, act_dtype: torch.dtype) -> PreprocessType:
         logger.warning_once(
-            "Sparse KV offload requires the native SFA preprocessing path; "
-            "sfa_prolog_v3/mlapo is disabled."
+            "Sparse KV offload requires the native SFA preprocessing path; sfa_prolog_v3/mlapo is disabled."
         )
         return PreprocessType.NATIVE
 
@@ -225,8 +223,7 @@ class AscendSFAKVOffloadImpl(AscendSFAImpl):
     @staticmethod
     def _is_decode_only(attn_metadata: M) -> bool:
         return (
-            attn_metadata.attn_state
-            in (AscendAttentionState.DecodeOnly, AscendAttentionState.SpecDecoding)
+            attn_metadata.attn_state in (AscendAttentionState.DecodeOnly, AscendAttentionState.SpecDecoding)
             and int(getattr(attn_metadata, "num_prefills", 0) or 0) == 0
             and int(getattr(attn_metadata, "num_decodes", 0) or 0) > 0
         )
@@ -389,9 +386,7 @@ class AscendSFAKVOffloadImpl(AscendSFAImpl):
         if num_decodes > 1:
             decode_query_lens[1:] -= decode_cum_query_lens[:-1]
         # Only the query span can be rewritten by the next MTP step.
-        stable_prefix_lens = (
-            actual_seq_lengths_key[:num_decodes] - decode_query_lens
-        ).clamp_min_(0)
+        stable_prefix_lens = (actual_seq_lengths_key[:num_decodes] - decode_query_lens).clamp_min_(0)
         decode_stable_prefix_lens = torch.index_select(
             stable_prefix_lens,
             0,

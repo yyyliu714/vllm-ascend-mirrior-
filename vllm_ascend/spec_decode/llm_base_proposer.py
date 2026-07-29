@@ -47,10 +47,10 @@ from vllm_ascend.attention.attention_v1 import AscendAttentionState
 from vllm_ascend.attention.utils import AscendCommonAttentionMetadata
 from vllm_ascend.compilation.acl_graph import ACLGraphWrapper, update_full_graph_params
 from vllm_ascend.device.device_op import DeviceOperator
-from vllm_ascend.distributed.parallel_state import get_lmhead_tp_group
 from vllm_ascend.distributed.kv_transfer.sparse_kv_offload.sparse_kv_offload_manager import (
     prepare_sparse_kv_offload_mtp_dummy_metadata,
 )
+from vllm_ascend.distributed.parallel_state import get_lmhead_tp_group
 from vllm_ascend.models.deepseek_v4_dspark import DSparkDeepseekV4ForCausalLM
 from vllm_ascend.models.llama_eagle3_vwn import Eagle3VwnLlamaForCausalLM
 from vllm_ascend.ops.triton.spec_decode.utils import prepare_inputs_padded_kernel
@@ -1869,9 +1869,7 @@ class AscendSpecDecodeBaseProposer(SpecDecodeBaseProposer):
         )
         common_attn_metadata.slot_mapping[token_indices.shape[0] :].fill_(-1)
         token_to_req = (
-            common_attn_metadata.token_to_req[token_indices]
-            if common_attn_metadata.token_to_req is not None
-            else None
+            common_attn_metadata.token_to_req[token_indices] if common_attn_metadata.token_to_req is not None else None
         )
 
         # NOTE: Currently positions and seq_lens are not used in attn forward

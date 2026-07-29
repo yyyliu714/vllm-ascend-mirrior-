@@ -967,7 +967,7 @@ class SparseKVOffloadConfig:
             return
 
         self.topk_buffer_size = int(user_config.get("topk_buffer_size", 4096))
-        self.dram_size_per_dp_GB = user_config.get("dram_size_per_dp_GB", 128)
+        self.dram_size_per_dp_GB = int(user_config.get("dram_size_per_dp_GB", 128))
         self.keep_device_kv_cache = bool(user_config.get("keep_device_kv_cache", False))
 
         if hasattr(vllm_config.model_config.hf_text_config, "compress_ratios"):
@@ -977,7 +977,8 @@ class SparseKVOffloadConfig:
         if self.keep_device_kv_cache:
             logger.warning_once(
                 "Init sparse KV offload with keep_device_kv_cache enabled, "
-                "in this case we will still allocate device kv cache and can not improve sequence length or batch_size. "
+                "in this case we will still allocate device kv cache "
+                "and can not improve sequence length or batch_size. "
                 "You should only use it for debugging in PD colocate scenario."
             )
         else:
