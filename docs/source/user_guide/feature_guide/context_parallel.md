@@ -12,6 +12,7 @@ DSA-CP is a separate sparse-attention optimization controlled by `additional_con
 
 DCP supports eager and graph execution, prefix caching, chunked prefill, speculative decoding, P/D disaggregation, and MLAPO on the model and hardware combinations documented by vLLM Ascend. 
 However, support varies by attention backend:
+
 - **SFA backend**: DCP is not supported on Ascend 950 products (speculative decoding is supported).
 - **MLA and GQA backends**: DCP is experimentally supported on Ascend 950 products. Speculative decoding is supported only in P/D disaggregation deployment, not in mixed deployment.
 
