@@ -1,6 +1,7 @@
 # Sparse KV Cache Offload Guide
 
 ## Overview
+
 This guide shows how to use Sparse KV Cache Offload, a long sequence inference optimization technique.
 
 In long sequence inference scenario, KV cache size has become one of the inference bottlenecks. Although Layerwise KV Cache Offload proposed in RFC ([#33398](https://github.com/vllm-project/vllm/issues/33398)) can save KV cache NPU memory usage during prefill, we found out that Layerwise KV Cache Offload is not suitable for decode: time consumption of loading full KV Cache is too long to be overlapped by decoding, leads to a significant increase in TPOT.

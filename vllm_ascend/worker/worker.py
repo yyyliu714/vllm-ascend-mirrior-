@@ -612,8 +612,9 @@ class NPUWorker(WorkerBase):
             if not keep_device_kv_cache:
                 self.available_kv_cache_memory_bytes += needed_dram_size_bytes
                 logger.info_once(
-                    "Sparse KV offload is enabled, enlarge total available memory to "
-                    "%.2f GiB", GiB(self.available_kv_cache_memory_bytes), scope="local"
+                    "Sparse KV offload is enabled, enlarge total available memory to %.2f GiB",
+                    GiB(self.available_kv_cache_memory_bytes),
+                    scope="local",
                 )
 
         return int(self.available_kv_cache_memory_bytes)

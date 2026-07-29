@@ -3459,25 +3459,19 @@ class NPUModelRunner(GPUModelRunner):
 
     def profile_run(self) -> None:
         self.eplb_warmup()
-        origin_max_num_tokens = self.max_num_tokens
-        topk_profile_buffers: list[tuple[torch.Tensor, torch.Tensor]] = []
-        try:
-            if self.sparse_kv_offload_enabled:
-                topk_profile_buffers = allocate_kv_offload_topk_profile_buffers(
-                    getattr(self, "kv_cache_spec", None) or self.get_kv_cache_spec(),
-                    self.vllm_config,
-                    self.sparse_kv_offload_config,
-                )
+        if self.sparse_kv_offload_enabled:
+            allocate_kv_offload_topk_profile_buffers(
+                getattr(self, "kv_cache_spec", None) or self.get_kv_cache_spec(),
+                self.vllm_config,
+                self.sparse_kv_offload_config,
+            )
 
-            mc2_tokens_capacity = get_mc2_tokens_capacity()
-            if self.max_num_tokens > mc2_tokens_capacity and select_moe_comm_method(
-                mc2_tokens_capacity, self.vllm_config
-            ) in {MoECommType.MC2, MoECommType.FUSED_MC2}:
-                self._dummy_run(mc2_tokens_capacity, with_prefill=True, is_profile=True)
-            super().profile_run()
-        finally:
-            self.max_num_tokens = origin_max_num_tokens
-            del topk_profile_buffers
+        mc2_tokens_capacity = get_mc2_tokens_capacity()
+        if self.max_num_tokens > mc2_tokens_capacity and select_moe_comm_method(
+            mc2_tokens_capacity, self.vllm_config
+        ) in {MoECommType.MC2, MoECommType.FUSED_MC2}:
+            self._dummy_run(mc2_tokens_capacity, with_prefill=True, is_profile=True)
+        super().profile_run()
 
     def eplb_warmup(self):
         if self.dynamic_eplb and not self.is_eplb_warmuped:
@@ -4719,21 +4713,6 @@ class NPUModelRunner(GPUModelRunner):
                     object.__setattr__(kv_cache_spec[layer_name], "page_size_padded", mamba_page_size_padded)
 
         if self.sparse_kv_offload_enabled:
-            if self.enable_sparse_li_c8:
-                indexer_specs = [
-                    spec
-                    for spec in kv_cache_spec.values()
-                    if isinstance(spec, AscendSFAIndexerCacheSpec)
-                ]
-                li_c8_indexer_specs = [
-                    spec for spec in indexer_specs if spec.cache_sparse_li_c8
-                ]
-                logger.info_once(
-                    "Sparse KV offload keeps SFA indexer caches device-resident; "
-                    "sparse LI C8 is active for %d/%d indexer cache layers.",
-                    len(li_c8_indexer_specs),
-                    len(indexer_specs),
-                )
             self.kv_cache_spec = kv_cache_spec # reserve for Sparse KV offload usage
         return kv_cache_spec
 

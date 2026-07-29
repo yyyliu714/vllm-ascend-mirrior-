@@ -11,6 +11,7 @@ from vllm_ascend.distributed.kv_transfer.sparse_kv_offload.sparse_kv_offload_man
     get_host_device_memory_usage_ratio,
 )
 
+
 class TestHostDeviceMemoryRatio(unittest.TestCase):
     def gen_kv_cache_specs(
         self,
