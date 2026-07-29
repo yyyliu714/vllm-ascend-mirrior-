@@ -29,7 +29,6 @@ from dataclasses import dataclass, replace
 from functools import partial
 from multiprocessing import Manager
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
-from zlib import adler32
 
 import numpy as np
 import torch
@@ -130,6 +129,7 @@ from vllm_ascend.distributed.kv_transfer.sparse_kv_offload.sparse_kv_offload_man
     allocate_kv_offload_topk_profile_buffers,
     init_sparse_kv_offload_manager,
     reshape_kv_cache_tensors_for_sparse_kv_offload,
+    update_sparse_kv_offload_metadata,
 )
 from vllm_ascend.distributed.utils import get_decode_context_model_parallel_world_size
 from vllm_ascend.eplb.adaptor.vllm_adaptor import VllmEplbAdaptor
@@ -2800,49 +2800,6 @@ class NPUModelRunner(GPUModelRunner):
             cudagraph_stats,
         )
 
-    def _update_kv_offload_request_metadata(
-        self,
-        num_tokens: int,
-        num_reqs: int,
-        num_tokens_padded: int,
-        num_reqs_padded: int,
-    ) -> None:
-        """Populate per-request identity tensors for the Sparse KV offload LRU.
-
-        Request ids are adler32 hashes of the scheduler request id; rows are
-        reset whenever the occupying request changes. Ported from vllm-ascend
-        ``_update_sfa_request_metadata``.
-        """
-        if self._offload_req_ids_tensor is None or self._offload_token_to_req is None:
-            return
-        req_ids = self.input_batch.req_ids[:num_reqs]
-        self._offload_req_ids_tensor.np[:num_reqs_padded].fill(0)
-        effective_num_reqs = min(num_reqs, len(req_ids))
-        req_id_values = np.asarray(
-            [
-                adler32(req_id.encode("utf-8"))
-                if isinstance(req_id, str)
-                else row + 1
-                for row, req_id in enumerate(req_ids[:effective_num_reqs])
-            ],
-            dtype=np.int64,
-        )
-        self._offload_req_ids_tensor.np[:effective_num_reqs] = req_id_values
-        self._offload_req_ids_tensor.copy_to_gpu(num_reqs_padded)
-
-        query_start_loc_cpu = self.query_start_loc.cpu[: num_reqs + 1]
-        query_lens = np.diff(query_start_loc_cpu.numpy()).astype(np.int32, copy=False)
-        token_to_req = np.repeat(np.arange(num_reqs, dtype=np.int32), query_lens)
-        if token_to_req.shape[0] < num_tokens:
-            raise RuntimeError(
-                "KV offload token_to_req metadata is shorter than the scheduled token batch: "
-                f"metadata={token_to_req.shape[0]}, tokens={num_tokens}"
-            )
-        self._offload_token_to_req.np[:num_tokens] = token_to_req[:num_tokens]
-        if num_tokens_padded > num_tokens:
-            self._offload_token_to_req.np[num_tokens:num_tokens_padded].fill(0)
-        self._offload_token_to_req.copy_to_gpu(num_tokens_padded)
-
     def _build_attention_metadata(
         self,
         num_tokens: int,
@@ -2866,7 +2823,17 @@ class NPUModelRunner(GPUModelRunner):
             return {}, None
         num_tokens_padded = num_tokens_padded or num_tokens
         num_reqs_padded = num_reqs_padded or num_reqs
-        self._update_kv_offload_request_metadata(num_tokens, num_reqs, num_tokens_padded, num_reqs_padded)
+        if self.sparse_kv_offload_enabled:
+            update_sparse_kv_offload_metadata(
+                num_tokens,
+                num_reqs,
+                num_tokens_padded,
+                num_reqs_padded,
+                self.input_batch.req_ids[:num_reqs],
+                self.query_start_loc,
+                self._offload_req_ids_tensor,
+                self._offload_token_to_req,
+            )
         attn_metadata: PerLayerAttnMetadata = {}
         if ubatch_slices is not None:
             attn_metadata = [dict() for _ in range(len(ubatch_slices))]

@@ -1,5 +1,7 @@
 import os
+from zlib import adler32
 
+import numpy as np
 import torch
 import torch_npu
 from memfabric_hybrid import offload
@@ -18,13 +20,14 @@ from vllm.v1.kv_cache_interface import (
     KVCacheSpec,
     UniformTypeKVCacheSpecs,
 )
+from vllm.v1.utils import CpuGpuBuffer
 
-import vllm_ascend.envs as envs_ascend
-from vllm_ascend.ascend_config import SparseKVOffloadConfig
+from vllm_ascend.ascend_config import get_ascend_config, SparseKVOffloadConfig
 
 
-# Main BF16 cache: [k_cache, v_cache, k_cache_cpu, v_cache_cpu,
-# topk_buffer_k, topk_buffer_v]. Sparse LI C8 indexer caches are separate and
+# Main BF16 cache:
+# [k_cache, v_cache, k_cache_cpu, v_cache_cpu, topk_buffer_k, topk_buffer_v].
+# Sparse LI C8 indexer caches are separate and
 # remain device-resident, so they are not registered with this manager.
 OFFLOAD_KV_CACHE_TUPLE_LEN = 6
 OFFLOAD_K_CACHE_NPU_INDEX = 0
@@ -234,6 +237,78 @@ def reshape_kv_cache_tensors_for_sparse_kv_offload(
         allocate_kv_offload_topk_buffer_pair(vllm_config, sparse_kv_offload_config)
     )
     return (k_cache, v_cache, k_cache_cpu, v_cache_cpu, topk_buffer_k, topk_buffer_v)
+
+
+def update_sparse_kv_offload_metadata(
+    num_tokens: int,
+    num_reqs: int,
+    num_tokens_padded: int,
+    num_reqs_padded: int,
+    req_ids: list[str],
+    query_start_loc: CpuGpuBuffer,
+    offload_req_ids_tensor: CpuGpuBuffer,
+    offload_token_to_req: CpuGpuBuffer,
+) -> None:
+    """Populate per-request identity tensors for the Sparse KV offload LRU.
+
+    Request ids are adler32 hashes of the scheduler request id,
+    rows are reset whenever the occupying request changes.
+    """
+    offload_req_ids_tensor.np[:num_reqs_padded].fill(0)
+    effective_num_reqs = min(num_reqs, len(req_ids))
+    req_id_values = np.asarray(
+        [
+            adler32(req_id.encode("utf-8"))
+            if isinstance(req_id, str)
+            else row + 1
+            for row, req_id in enumerate(req_ids[:effective_num_reqs])
+        ],
+        dtype=np.int64,
+    )
+    offload_req_ids_tensor.np[:effective_num_reqs] = req_id_values
+    offload_req_ids_tensor.copy_to_gpu(num_reqs_padded)
+
+    query_start_loc_cpu = query_start_loc.cpu[: num_reqs + 1]
+    query_lens = np.diff(query_start_loc_cpu.numpy()).astype(np.int32, copy=False)
+    token_to_req = np.repeat(np.arange(num_reqs, dtype=np.int32), query_lens)
+    if token_to_req.shape[0] < num_tokens:
+        raise RuntimeError(
+            "KV offload token_to_req metadata is shorter than the scheduled token batch: "
+            f"metadata={token_to_req.shape[0]}, tokens={num_tokens}"
+        )
+    offload_token_to_req.np[:num_tokens] = token_to_req[:num_tokens]
+    if num_tokens_padded > num_tokens:
+        offload_token_to_req.np[num_tokens:num_tokens_padded].fill(0)
+    offload_token_to_req.copy_to_gpu(num_tokens_padded)
+
+
+def prepare_sparse_kv_offload_mtp_dummy_metadata(
+    num_tokens: int,
+    num_reqs: int,
+    query_start_loc_cpu: torch.Tensor,
+    req_ids_buffer: CpuGpuBuffer,
+    token_to_req_buffer: CpuGpuBuffer,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    if not get_ascend_config().sparse_kv_offload_config.enabled:
+        return None, None
+    if req_ids_buffer is None or token_to_req_buffer is None:
+        raise RuntimeError("Sparse KV offload metadata buffers are not initialized")
+
+    query_lens = np.diff(
+        query_start_loc_cpu[: num_reqs + 1].numpy()
+    ).astype(np.int32, copy=False)
+    token_to_req = np.repeat(np.arange(num_reqs, dtype=np.int32), query_lens)
+    if token_to_req.shape[0] < num_tokens:
+        token_to_req = np.pad(token_to_req, (0, num_tokens - token_to_req.shape[0]))
+
+    req_ids_buffer.np[:num_reqs] = np.arange(1, num_reqs + 1, dtype=np.int64)
+    req_ids_buffer.copy_to_gpu(num_reqs)
+    token_to_req_buffer.np[:num_tokens] = token_to_req[:num_tokens]
+    token_to_req_buffer.copy_to_gpu(num_tokens)
+    return (
+        req_ids_buffer.gpu[:num_reqs],
+        token_to_req_buffer.gpu[:num_tokens],
+    )
 
 
 class SparseKVOffloadManager:

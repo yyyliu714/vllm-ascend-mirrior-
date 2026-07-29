@@ -48,6 +48,9 @@ from vllm_ascend.attention.utils import AscendCommonAttentionMetadata
 from vllm_ascend.compilation.acl_graph import ACLGraphWrapper, update_full_graph_params
 from vllm_ascend.device.device_op import DeviceOperator
 from vllm_ascend.distributed.parallel_state import get_lmhead_tp_group
+from vllm_ascend.distributed.kv_transfer.sparse_kv_offload.sparse_kv_offload_manager import (
+    prepare_sparse_kv_offload_mtp_dummy_metadata,
+)
 from vllm_ascend.models.deepseek_v4_dspark import DSparkDeepseekV4ForCausalLM
 from vllm_ascend.models.llama_eagle3_vwn import Eagle3VwnLlamaForCausalLM
 from vllm_ascend.ops.triton.spec_decode.utils import prepare_inputs_padded_kernel
@@ -535,36 +538,6 @@ class AscendSpecDecodeBaseProposer(SpecDecodeBaseProposer):
         # when update. So we can use the shallow copy.
         return copy.copy(attn_metadata)
 
-    def _prepare_dummy_kv_offload_metadata(
-        self,
-        num_tokens: int,
-        num_reqs: int,
-        query_start_loc_cpu: torch.Tensor,
-    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-        if not getattr(self.runner, "sparse_kv_offload_enabled", False):
-            return None, None
-
-        req_ids_buffer = self.runner._offload_req_ids_tensor
-        token_to_req_buffer = self.runner._offload_token_to_req
-        if req_ids_buffer is None or token_to_req_buffer is None:
-            raise RuntimeError("Sparse KV offload metadata buffers are not initialized")
-
-        query_lens = np.diff(
-            query_start_loc_cpu[: num_reqs + 1].numpy()
-        ).astype(np.int32, copy=False)
-        token_to_req = np.repeat(np.arange(num_reqs, dtype=np.int32), query_lens)
-        if token_to_req.shape[0] < num_tokens:
-            token_to_req = np.pad(token_to_req, (0, num_tokens - token_to_req.shape[0]))
-
-        req_ids_buffer.np[:num_reqs] = np.arange(1, num_reqs + 1, dtype=np.int64)
-        req_ids_buffer.copy_to_gpu(num_reqs)
-        token_to_req_buffer.np[:num_tokens] = token_to_req[:num_tokens]
-        token_to_req_buffer.copy_to_gpu(num_tokens)
-        return (
-            req_ids_buffer.gpu[:num_reqs],
-            token_to_req_buffer.gpu[:num_tokens],
-        )
-
     @torch.inference_mode()
     def dummy_run(
         self,
@@ -613,10 +586,12 @@ class AscendSpecDecodeBaseProposer(SpecDecodeBaseProposer):
                 # num_reqs is already the padded version
                 self.query_start_loc.cpu[: num_reqs + 1].copy_(self.runner.query_start_loc.cpu[: num_reqs + 1])
                 self.query_start_loc.copy_to_gpu()
-                req_ids_tensor, token_to_req = self._prepare_dummy_kv_offload_metadata(
+                req_ids_tensor, token_to_req = prepare_sparse_kv_offload_mtp_dummy_metadata(
                     num_tokens,
                     num_reqs,
                     self.query_start_loc.cpu,
+                    self.runner._offload_req_ids_tensor,
+                    self.runner._offload_token_to_req,
                 )
 
                 common_attn_metadata = AscendCommonAttentionMetadata(
