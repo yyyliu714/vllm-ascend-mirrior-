@@ -34,12 +34,7 @@ from vllm.v1.worker.gpu.input_batch import (
     prepare_pos_seq_lens,
     prepare_prefill_inputs,
 )
-from vllm.v1.worker.gpu.model_runner import GPUModelRunner
-
-from vllm_ascend.utils import vllm_version_is
-
-if not vllm_version_is("0.25.1"):
-    from vllm.v1.worker.gpu.model_runner import sort_batch_req_ids
+from vllm.v1.worker.gpu.model_runner import GPUModelRunner, sort_batch_req_ids
 
     from vllm_ascend.worker.v2.pcp_manager import maybe_build_ascend_pcp_manager
 
@@ -177,13 +172,7 @@ class NPUModelRunner(GPUModelRunner):
         num_tokens_per_req = scheduler_output.num_scheduled_tokens
         num_reqs = len(num_tokens_per_req)
 
-        # batch_idx -> req_id
-        if vllm_version_is("0.25.1"):
-            # vllm 0.25.1 does not have sort_batch_req_ids;
-            # TODO: remove this patch when main2main is applied.
-            req_ids = sorted(num_tokens_per_req, key=num_tokens_per_req.get)  # type: ignore
-        else:
-            req_ids = sort_batch_req_ids(num_tokens_per_req, self.decode_query_len)
+        req_ids = sort_batch_req_ids(num_tokens_per_req, self.decode_query_len)
 
         self._update_seq_lens_cpu(scheduler_output, req_ids)
 
