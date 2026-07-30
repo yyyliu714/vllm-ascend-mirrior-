@@ -45,14 +45,14 @@ Runner 侧：
 
 ### 4.1 v1
 
-1. 初始化：`Dumper(..., dfx_config=ascend_config.dfx_config)`
-2. `execute_model()` 入口：`dfx.refresh_config()` → `sync_dump_pending_or()` → `start_dump_data` → forward →（非 last PP 早 `finalize`；last PP 在 `sample_tokens` 末 `finalize`）
+1. 初始化：`Dumper(..., dfx_config=ascend_config.dfx_config)`；**不**在 `load_model` 预 `start`（避免打断 profile/AOT）
+2. `execute_model()` 入口：`dfx.refresh_config()` → `sync_dump_pending_or()` → `start_dump_data`（仅 `_msprobe_dump_active` 时 `debugger.start`）→ forward →（非 last PP 早 `finalize`；last PP 在 `sample_tokens` 末 `finalize`）
 3. 采样后：`dfx.clear_finished` → `dfx.check_spec_acceptance`；sync 当场 `dfx.check_token_logprobs`，async 在 `AscendAsyncGPUModelRunnerOutput.get_output()` 中检测
 
 ### 4.2 v2
 
-1. 初始化：同上；`load_model` 在图模式下可提前 `start_dump_data`（构图用）
-2. `execute_model()`：`dfx.refresh_config()` → `sync_dump_pending_or(..., allow_arm=not dummy_run)` → `start` → `super().execute_model` → `finalize(dump=not dummy_run)`
+1. 初始化：同上；**不**在 `load_model` 预 `start`
+2. `execute_model()`：`dfx.refresh_config()` → `sync_dump_pending_or(..., allow_arm=not dummy_run)` → `start`（仅 dump 激活时 hook）→ `super().execute_model` → `finalize(dump=not dummy_run)`
 3. `postprocess_sampled()`：`dfx.check_spec_acceptance`
 4. `sample_tokens()`：sync 当场 `dfx.check_token_logprobs`；async 包装为 `AscendAsyncOutput`，在 `get_output()` 后检测
 

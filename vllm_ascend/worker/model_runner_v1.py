@@ -3838,8 +3838,9 @@ class NPUModelRunner(GPUModelRunner):
                 enable_enpu=self.enable_enpu,
             )
 
-        if self.compilation_config.cudagraph_mode != CUDAGraphMode.NONE:
-            self.dumper.start_dump_data()
+        # Do not pre-start msprobe here: AclGraphDumper.start wraps forwards and
+        # breaks profile_run / AOT. Debugger starts only when dump is armed
+        # (see Dumper.start_dump_data when _msprobe_dump_active).
 
         load_model_total_time = time.perf_counter() - load_model_start_time
         logger.info(

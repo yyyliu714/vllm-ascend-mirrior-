@@ -130,6 +130,7 @@ def test_dump_forward_arms_debug_log_full_survives_next_start_clear():
     dumper.start_dump_data()
     assert dumper.full_log_requests_this_step == {"req-dump": True}
     assert dumper._debug_log_full_carry == {"req-dump": True}
+    dumper._debugger.start.assert_called_once_with(dumper.runner.model)
 
     # Next step's start clears per-step map; carry must remain until take().
     dumper._msprobe_dump_active = False
@@ -137,6 +138,20 @@ def test_dump_forward_arms_debug_log_full_survives_next_start_clear():
     dumper.start_dump_data()
     assert dumper.full_log_requests_this_step == {}
     assert dumper.take_debug_log_full() == {"req-dump": True}
+    # Inactive dump must not (re)start the debugger.
+    assert dumper._debugger.start.call_count == 1
+
+
+def test_start_dump_data_skips_debugger_when_inactive():
+    dumper = _make_dumper()
+    dumper._debugger = MagicMock()
+    dumper._debugger_started = False
+    dumper._msprobe_dump_active = False
+    dumper.runner = SimpleNamespace(model=MagicMock())
+
+    dumper.start_dump_data()
+    dumper._debugger.start.assert_not_called()
+    assert dumper._debugger_started is False
 
 
 def test_sync_dump_pending_or_does_not_touch_config():

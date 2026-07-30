@@ -282,11 +282,11 @@ class Dumper:
         if self._debugger is None:
             return
 
-        # Mark dump-forward even when debugger was pre-started (e.g. load_model
-        # graph hook): early-return must not skip _dump_forward_seen or disable
-        # stays deferred forever.
+        # Only hook the model while a dump window is open. Unconditional
+        # ``debugger.start`` (former load_model pre-hook) wraps every forward
+        # and breaks Dynamo/AOT in profile_run before any dump is needed.
         will_mark_forward_seen = bool(self._msprobe_dump_active and self._dump_needs_forward)
-        if not self._debugger_started:
+        if self._msprobe_dump_active and not self._debugger_started:
             self._debugger.start(self.runner.model)
             self._debugger_started = True
         if will_mark_forward_seen:

@@ -192,16 +192,6 @@ class NPUModelRunner(GPUModelRunner):
         self.need_accepted_tokens = bool(self.model_config.is_hybrid and self.speculative_config is not None)
 
     @torch.inference_mode()
-    def load_model(self, load_dummy_weights: bool = False, *args, **kwargs) -> None:
-        super().load_model(load_dummy_weights, *args, **kwargs)
-        # Align with v1 load_model: start debugger early when graphs are enabled.
-        # v2 has no separate dummy_run finalize; capture/dummy goes through
-        # execute_model(..., dummy_run=True) whose finally calls finalize_dump_data().
-        # Keep the debugger started here so it covers that first graph capture.
-        if self.compilation_config.cudagraph_mode != CUDAGraphMode.NONE:
-            self.dumper.start_dump_data()
-
-    @torch.inference_mode()
     def execute_model(
         self,
         scheduler_output: SchedulerOutput,
