@@ -23,7 +23,7 @@ The engine (v0/v1) supports two sleep levels to manage memory during idle period
     - Memory: The content of both the model weights and KV cache is forgotten.
     - Use Case: Ideal when switching to a different model or updating the current one.
 
-Since this feature uses the low-level API [AscendCL](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/82RC1alpha002/API/appdevgapi/appdevgapi_07_0000.html), in order to use sleep mode, you should follow the [installation guide](../../installation.md) and build from source. If you are using < v0.12.0rc1, remember to set `export COMPILE_CUSTOM_KERNELS=1`.
+Since this feature uses the low-level API [AscendCL](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/82RC1alpha002/API/appdevgapi/appdevgapi_07_0000.html), in order to use sleep mode, you should follow the [installation guide](https://docs.vllm.ai/projects/ascend/en/latest/installation.html) and build from source. If you are using < v0.12.0rc1, remember to set `export COMPILE_CUSTOM_KERNELS=1`.
 
 ## Optional extra cleanup
 
@@ -57,33 +57,28 @@ During `wake_up()`, vLLM Ascend restores the HCCL process groups, refreshes MoE 
 
     Extra cleanup trades lower sleep-time NPU memory usage for longer wakeup latency. In particular, if ACL graph is enabled, `wake_up()` must call `capture_model()` again after the model state has been restored. Keep `enable_sleep_mode_extra_cleanup` disabled when lower wakeup latency is more important than releasing HCCL and ACL graph workspace memory.
 
-For level 2 sleep, wakeup can be split into two phases. After waking weights,
-reload them on every worker via `collective_rpc` (do not call `load_weights`
-only on the driver):
+For level 2 sleep, wakeup can be split into two phases:
 
 ```python
 llm.wake_up(tags=["weights"])
-llm.collective_rpc("reload_weights", kwargs={"weights_path": model})
+# Reload or update model weights here.
 llm.wake_up(tags=["kv_cache"])
 ```
 
-`reload_weights` reloads the checkpoint inplace, then finishes through
-layerwise finalize, which calls each layer's `process_weights_after_loading`
-again. For unquantized MoE, Ascend's method re-applies the expert-weight
-transpose / NZ layout via in-place `.data` updates. See
-`examples/offline_weight_load.py` and `examples/offline_external_launcher.py`.
-
 With extra cleanup enabled, ACL graphs are recaptured only when `tags` is `None` or contains `"kv_cache"`. This avoids recapturing graphs before externally reloaded weights and KV-cache state are ready.
 
-### Unquantized MoE notes
+### Expert weight layout restoration
 
-- Expert weights stay on the original `Parameter`; Ascend only updates
-  `.data` in `process_weights_after_loading`, so `weight_loader` survives
-  Level-2 reload.
-- Ascend runtime EPLB NPU tensors are registered as named buffers on the MoE
-  runner so Level-2 wake can restore them: `log2phy`, and with dynamic EPLB
-  also `moe_load` (plus `load_counter` when multi-stage heat collection is
-  enabled). The EP `_expert_map` stays a CPU attribute and needs no promotion.
+For dense models, `wake_up()` simply restores the model weights to NPU memory; the tensor layout is unchanged.
+
+For **unquantized MoE models** (`quant_config is None`), the fused expert weights are stored in a transposed layout for NPU matmul efficiency. This layout is produced once at model load time by `process_weights_after_loading()`: after the weights are loaded, the method transposes the second and third dimensions (`transpose(1, 2)`) of `w13_weight` and `w2_weight` to convert the standard checkpoint layout into the format required by the `torch_npu.npu_grouped_matmul` operator.
+
+After the sleep-mode allocator restores the original (untransposed) memory, `wake_up()` re-applies the same transpose to the affected expert weights when the `"weights"` tag is being restored:
+
+- `w13_weight` (gate/up projection): transposed back to the runtime layout when its second dimension matches `hidden_size`;
+- `w2_weight` (down projection): transposed back to the runtime layout when its third dimension matches `hidden_size`.
+
+This step is skipped entirely for dense models (which have no expert weights) and for quantized models (whose weights are handled by the quantization method).
 
 ## Prepare Model Weights
 
