@@ -17,7 +17,10 @@
 import gc
 import os
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import copy
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -107,6 +110,101 @@ def _make_fallback_load_config(load_config: LoadConfig) -> LoadConfig:
     return fallback_load_config
 
 
+def _reset_process_global_model_state(vllm_config: VllmConfig, model: Module | None = None) -> None:
+    """Clear process-global registries populated by a discarded model.
+
+    RFork fallback re-runs ``get_model`` in the same worker process after
+    discarding a failed model. Layer ``__init__`` registers each prefix into
+    ``compilation_config.static_forward_context`` (used by Attention, FusedMoE,
+    DeepseekV32IndexerCache, Compressor, KDA, GDN, ...) and raises
+    ``Duplicate layer name`` if a prefix is already present. ``del model`` only
+    releases the module instance; the registries survive. Remove only entries
+    owned by the discarded model so unrelated state in the same worker remains
+    available for later profiling/compilation.
+    """
+    stale_modules = set(model.modules()) if model is not None else None
+    removed_names: set[str] = set()
+    compilation_config = getattr(vllm_config, "compilation_config", None)
+    if compilation_config is not None:
+        static_forward_context = getattr(compilation_config, "static_forward_context", None)
+        if isinstance(static_forward_context, dict):
+            if stale_modules is None:
+                removed_names.update(static_forward_context)
+                static_forward_context.clear()
+            else:
+                for name, module in list(static_forward_context.items()):
+                    if module in stale_modules:
+                        removed_names.add(name)
+                        del static_forward_context[name]
+        static_all_moe_layers = getattr(compilation_config, "static_all_moe_layers", None)
+        if isinstance(static_all_moe_layers, list):
+            if stale_modules is None:
+                static_all_moe_layers.clear()
+            else:
+                static_all_moe_layers[:] = [
+                    layer
+                    for layer in static_all_moe_layers
+                    if layer not in stale_modules and layer not in removed_names
+                ]
+
+    # ROPE instances are cached globally and keyed by config; clear them so the
+    # re-initialized model builds fresh rope rather than reusing stale entries
+    # bound to the discarded model.
+    try:
+        from vllm.model_executor.layers.rotary_embedding import _ROPE_DICT
+
+        if isinstance(_ROPE_DICT, dict):
+            _ROPE_DICT.clear()
+    except Exception as e:  # pragma: no cover - best-effort across vLLM versions
+        logger.debug("RFork fallback: skip clearing _ROPE_DICT: %s", e)
+
+
+def _iter_ascend_moe_quant_methods(model: Module) -> Iterator[Any]:
+    """Yield each quant method owned by an Ascend MoE runner once."""
+    from vllm_ascend.ops.fused_moe.fused_moe import AscendMoERunner
+
+    seen_quant_methods: set[int] = set()
+    for module in model.modules():
+        if not isinstance(module, AscendMoERunner):
+            continue
+
+        # AscendMoERunner intentionally exposes the routed experts' method via
+        # the private property `_quant_method`; it has no public quant_method
+        # attribute because the generic loader would process the runner twice.
+        quant_method = getattr(module, "_quant_method", None)
+        if quant_method is None or id(quant_method) in seen_quant_methods:
+            continue
+
+        seen_quant_methods.add(id(quant_method))
+        yield cast(Any, quant_method)
+
+
+@contextmanager
+def _rfork_pre_transfer_weight_processing(model: Module):
+    """Bypass FusedMoE post-load validation during RFork pre-transfer layout work.
+
+    AscendMoERunner wraps quant_method.process_weights_after_loading with a
+    shared-expert consistency check. RFork's processed-layout transfer calls
+    process_weights_after_loading before receiver weights arrive, so only this
+    RFork phase should use the wrapped function's original implementation.
+    """
+    restored: list[tuple[Any, object]] = []
+    for quant_method in _iter_ascend_moe_quant_methods(model):
+        process_weights = getattr(quant_method, "process_weights_after_loading", None)
+        original_process_weights = getattr(process_weights, "__wrapped__", None)
+        if original_process_weights is None:
+            continue
+
+        restored.append((quant_method, process_weights))
+        quant_method.process_weights_after_loading = original_process_weights
+
+    try:
+        yield
+    finally:
+        for quant_method, process_weights in restored:
+            quant_method.process_weights_after_loading = process_weights
+
+
 def _is_dynamic_eplb_enabled(vllm_config: VllmConfig) -> bool:
     parallel_config = getattr(vllm_config, "parallel_config", None)
     if bool(getattr(parallel_config, "enable_eplb", False)):
@@ -117,6 +215,40 @@ def _is_dynamic_eplb_enabled(vllm_config: VllmConfig) -> bool:
     if not isinstance(eplb_config, dict):
         return False
     return bool(eplb_config.get("dynamic_eplb") or eplb_config.get("expert_map_record_path"))
+
+
+@contextmanager
+def _rfork_skip_unquantized_moe_post_load_processing(model: Module):
+    """Avoid applying the unquantized MoE runtime layout twice.
+
+    Ascend's unquantized MoE execution path performs its own grouped-matmul
+    layout adjustment. Dense layers still need normal post-load processing, so
+    suppress only the unquantized MoE quant methods for this RFork phase.
+    """
+
+    from vllm_ascend.ops.fused_moe.fused_moe import AscendUnquantizedFusedMoEMethod
+
+    restored_methods: list[tuple[Any, object]] = []
+    for quant_method in _iter_ascend_moe_quant_methods(model):
+        if not isinstance(quant_method, AscendUnquantizedFusedMoEMethod):
+            continue
+
+        process_weights = getattr(quant_method, "process_weights_after_loading", None)
+        if process_weights is None:
+            continue
+
+        restored_methods.append((quant_method, process_weights))
+        quant_method.process_weights_after_loading = _noop_process_weights_after_loading
+
+    try:
+        yield
+    finally:
+        for quant_method, process_weights in restored_methods:
+            quant_method.process_weights_after_loading = process_weights
+
+
+def _noop_process_weights_after_loading(*args: Any, **kwargs: Any) -> None:
+    """Temporarily stand in for unquantized MoE layout conversion."""
 
 
 @register_model_loader("rfork")
@@ -267,12 +399,16 @@ class RForkModelLoader(BaseModelLoader):
 
                 if processed_layout_transfer:
                     logger.info("RFork uses post-load tensor layout transfer for quantized model.")
-                    process_weights_after_loading(model, model_config, target_device)
+                    with _rfork_pre_transfer_weight_processing(model):
+                        process_weights_after_loading(model, model_config, target_device)
+                    # Layout conversion can enqueue asynchronous NPU operations.
+                    # Complete them before RFork exposes the converted buffers.
+                    torch.npu.synchronize()
 
                 weight_load_start_time = time.perf_counter()
-                if not rfork_worker.pre_transfer(model):
+                if not rfork_worker.pre_transfer(model, processed_layout_transfer):
                     raise RuntimeError("pre_transfer failed.")
-                if not rfork_worker.transfer(model):
+                if not rfork_worker.transfer(model, processed_layout_transfer):
                     raise RuntimeError("transfer failed.")
                 if not rfork_worker.post_transfer():
                     raise RuntimeError("post_transfer failed.")
@@ -281,10 +417,10 @@ class RForkModelLoader(BaseModelLoader):
                     time.perf_counter() - weight_load_start_time,
                 )
 
-                rfork_worker.start_seed_service(model)
+                rfork_worker.start_seed_service(model, processed_layout_transfer)
                 if not processed_layout_transfer:
-                    process_weights_after_loading(model, model_config, target_device)
-
+                    with _rfork_skip_unquantized_moe_post_load_processing(model):
+                        process_weights_after_loading(model, model_config, target_device)
                 return model.eval()
             except Exception as e:
                 logger.warning("RFork transfer failed: %s, clean up and fall back to default loader", e)
@@ -293,6 +429,13 @@ class RForkModelLoader(BaseModelLoader):
                 rfork_worker.reset_transfer_state()
 
                 if need_del:
+                    # initialize_model populates process-global layer registries
+                    # (compilation_config.static_forward_context, _ROPE_DICT)
+                    # that survive `del model` and would raise "Duplicate layer
+                    # name" on re-init. Clear only entries owned by this failed
+                    # RFork model before rebuilding in the same process.
+                    _reset_process_global_model_state(vllm_config, model)
+
                     del model
                     gc.collect()
                     torch.npu.empty_cache()
@@ -317,7 +460,7 @@ class RForkModelLoader(BaseModelLoader):
 
                 try:
                     rfork_worker.reset_transfer_state()
-                    rfork_worker.start_seed_service(model)
+                    rfork_worker.start_seed_service(model, processed_layout_transfer)
                 except Exception as e:
                     logger.warning(
                         "Fallback model loaded, but start_seed_service failed: %s",
