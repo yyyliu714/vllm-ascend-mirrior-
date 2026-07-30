@@ -1819,7 +1819,9 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> npu_swiglu_group_quant_npu(
     bool ue8m0_scale = false,
     bool output_origin = false,
     int64_t group_list_type = 0,
-    double clamp_value = 0.0)
+    double clamp_value = 0.0,
+    double glu_alpha = 1.0,
+    double glu_bias = 0.0)
 {
     int64_t dst_type_code = get_type_code(dst_type);
     auto output_tensors = construct_swiglu_group_quant_output_tensor(x, dst_type_code, quant_mode, ue8m0_scale);
@@ -1828,7 +1830,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> npu_swiglu_group_quant_npu(
     at::Tensor y_origin = std::get<2>(output_tensors);
 
     EXEC_NPU_CMD(aclnnSwigluGroupQuant, x, topk_weight, group_index, dst_type_code, quant_mode, group_size,
-                 round_scale, ue8m0_scale, output_origin, group_list_type, clamp_value, y, scale, y_origin);
+                 round_scale, ue8m0_scale, output_origin, group_list_type, clamp_value, glu_alpha, glu_bias, y, scale,
+                 y_origin);
 
     return std::tuple<at::Tensor, at::Tensor, at::Tensor>(y, scale, y_origin);
 }
@@ -2654,7 +2657,8 @@ TORCH_LIBRARY_EXPAND(CONCAT(_C, _ascend), ops)
         "                       int quant_mode=1, int group_size=128, "
         "                       bool round_scale=False, bool ue8m0_scale=False, "
         "                       bool output_origin=False, int group_list_type=0, "
-        "                       float clamp_value=0.0) "
+        "                       float clamp_value=0.0, "
+        "                       float glu_alpha=1.0, float glu_bias=0.0) "
         "-> (Tensor y, Tensor scale, Tensor y_origin)");
     ops.impl("npu_swiglu_group_quant", torch::kPrivateUse1, &vllm_ascend::npu_swiglu_group_quant_npu);
 
