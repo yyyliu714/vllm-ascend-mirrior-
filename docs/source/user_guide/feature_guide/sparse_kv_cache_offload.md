@@ -48,6 +48,8 @@ Since some third_party dependencies needed by sparse KV Cache offload are not in
 
     This dependency will be removed after sparse KV cache offload related code is merged to memfabric master branch.
 
+    **NOTE:** Current memfabric_hybrid version requires NPU driver version >= `25.5.1`. Use `npu-smi info` to check your driver version, you may need to update it if it's version is too low.
+
 - Install CPP compilation dependencies (optional)
 
     If your image doesn't have clang installed, install clang and openmp library.
