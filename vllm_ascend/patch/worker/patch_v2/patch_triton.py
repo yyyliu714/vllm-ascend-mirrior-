@@ -1,6 +1,12 @@
 from vllm.v1.worker.gpu import input_batch, model_runner, structured_outputs
 from vllm.v1.worker.gpu.sample import bad_words, gumbel, logprob, penalties, prompt_logprob, sampler, states
-from vllm.v1.worker.gpu.spec_decode import rejection_sampler, rejection_sampler_utils
+from vllm.v1.worker.gpu.spec_decode import (
+    rejection_sampler,
+    rejection_sampler_utils,
+)
+from vllm.v1.worker.gpu.spec_decode import (
+    speculator as base_speculator,
+)
 from vllm.v1.worker.gpu.spec_decode.dflash import speculator as dflash_speculator
 from vllm.v1.worker.gpu.spec_decode.eagle import speculator
 
@@ -26,6 +32,7 @@ rejection_sampler.compute_topk_logprobs = compute_topk_logprobs
 states.apply_min_p = apply_min_p
 penalties.bincount = bincount
 speculator.gumbel_sample = gumbel_sample
+base_speculator.gumbel_sample = gumbel_sample
 model_runner.post_update = post_update
 bad_words.apply_bad_words = apply_bad_words
 gumbel.apply_temperature = apply_temperature
