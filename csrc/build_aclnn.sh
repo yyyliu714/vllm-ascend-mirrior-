@@ -181,6 +181,7 @@ elif [[ "$SOC_VERSION" =~ ^ascend910_93 ]]; then
         "store_kv_block_metadata"
         "sparse_kv_gather"
         "sparse_kv_gather_group"
+        "sparse_kv_patch"
     )
     CUSTOM_OPS=$(IFS=';'; echo "${CUSTOM_OPS_ARRAY[*]}")
     SOC_ARG="ascend910_93"
