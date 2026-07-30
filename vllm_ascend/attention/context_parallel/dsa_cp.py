@@ -1564,14 +1564,14 @@ class AscendDSACPImpl(DSAAttentionImpl):
             cache_mode=1,
         )
         # RMSNorm + RoPE (was fused inside old compressor kernel)
-        kv = kv[..., : self.compressor_head_dim]
+        kv = kv[..., : self.indexcom_head_dim]
         kv = torch_npu.npu_rms_norm(kv, self.indexcom_norm.weight.to(torch.float32), self.compressor_norm_eps)[0]
         torch.ops.cann_ops_transformer.inplace_partial_rotary_mul(
-            kv.view(-1, 1, 1, self.compressor_head_dim),
+            kv.view(-1, 1, 1, self.indexcom_head_dim),
             compressed_cos.view(-1, 1, 1, self.rope_head_dim),
             compressed_sin.view(-1, 1, 1, self.rope_head_dim),
             rotary_mode="interleave",
-            partial_slice=[self.compressor_head_dim - self.rope_head_dim, self.compressor_head_dim],
+            partial_slice=[self.indexcom_head_dim - self.rope_head_dim, self.indexcom_head_dim],
         )
 
         if kv.numel() == 0:
