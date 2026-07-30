@@ -182,6 +182,9 @@ Some configurations for optimization are shown below:
 
 Please refer to the following python file for further explanation and restrictions of the environment variables above: [envs.py](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/envs.py)
 
+### 5.2 Multi-Node PD Separation Deployment
+Not support yet.
+
 ## 6 Functional Verification
 
 Once your server is started, you can query the model with input prompts:
@@ -224,6 +227,20 @@ Refer to [Using AISBench for performance evaluation](../../developer_guide/evalu
 ### 8.2 Using vLLM Benchmark
 
 Refer to [vllm benchmark](https://docs.vllm.ai/en/latest/benchmarking/) for more details.
+
+## 9 Performance Tuning
+### 9.1 Recommended Configurations
+#### Table 1: Scenario Overview
+
+| Scenario | Deployment Mode | *Total NPUs | Weight Version | Key Considerations |
+| ---------- | ---------------- | ------------- | ---------------- | ------------------------ |
+| InternVL3_5-241B-A28B-w8a8 High Throughput | Single node deployment | 8 (A3) | glm5.1w4a8 | For short-sequence high throughput, try tp4dp2 |
+| InternVL3_5-38B High Throughput | Single node deployment | 4 (A3) | glm5.1w4a8 | For short-sequence high throughput, try tp4 |
+
+### 9.2 Tuning Guidelines
+
+Please refer to the [Public Performance Tuning Documentation](../../developer_guide/performance_and_debug/optimization_and_tuning.md) for tuning methods.
+Please refer to the [Feature Guide](../../user_guide/support_matrix/feature_matrix.md) for detailed feature descriptions.
 
 ## 9 FAQ
 
