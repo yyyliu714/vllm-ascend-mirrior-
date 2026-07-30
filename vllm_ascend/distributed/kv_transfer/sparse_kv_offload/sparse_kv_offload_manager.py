@@ -965,7 +965,8 @@ class SparseKVOffloadManager:
 
         if self.tp_size > 1:
             # Make sure that tp0 d2h is finished before other tp's h2d.
-            self.tp_group.barrier()
+            # NOTE we can't use barrier since it can't be captured in graph.
+            self.tp_group.broadcast(torch.empty([], dtype=torch.int8, device="npu"), src=0)
         offload.sparse_copy(
             self.gvas_buffer_npu,
             self.addr_buffer_npu,
