@@ -136,30 +136,19 @@ The following is a simple example of how to use sleep mode.
 
     vllm serve Qwen/Qwen2.5-0.5B-Instruct --enable-sleep-mode
 
-    # after serving is up, post to these endpoints
+    # after serving is up, post to these endpoints.
+    # /sleep reads level from the query string (JSON body is ignored).
 
-    # sleep level 1
-    curl -X POST http://127.0.0.1:8000/sleep \
-        -H "Content-Type: application/json" \
-        -d '{"level": "1"}'
-
+    # --- Level 1: offload weights, discard KV cache ---
+    curl -X POST "http://127.0.0.1:8000/sleep?level=1"
     curl -X GET http://127.0.0.1:8000/is_sleeping
 
-    # sleep level 2
-    curl -X POST http://127.0.0.1:8000/sleep \
-        -H "Content-Type: application/json" \
-        -d '{"level": "2"}'
-
-    # wake up
+    # wake all tags (weights + kv_cache)
     curl -X POST http://127.0.0.1:8000/wake_up
-
-    # wake up with tag, tags must be in ["weights", "kv_cache"]
-    curl -X POST "http://127.0.0.1:8000/wake_up?tags=weights"
-
     curl -X GET http://127.0.0.1:8000/is_sleeping
 
-    # after sleep and wake up, the serving is still available
-    curl http://localhost:8000/v1/completions \
+    # serving is available again after Level-1 wake_up
+    curl http://127.0.0.1:8000/v1/completions \
         -H "Content-Type: application/json" \
         -d '{
             "model": "Qwen/Qwen2.5-0.5B-Instruct",
@@ -167,4 +156,17 @@ The following is a simple example of how to use sleep mode.
             "max_tokens": 7,
             "temperature": 0
         }'
+
+    # --- Level 2: discard weights and KV cache ---
+    # tags must be in ["weights", "kv_cache"]. After waking weights,
+    # reload the checkpoint on every worker before waking kv_cache.
+    curl -X POST "http://127.0.0.1:8000/sleep?level=2"
+    curl -X POST "http://127.0.0.1:8000/wake_up?tags=weights"
+    curl -X POST http://127.0.0.1:8000/collective_rpc \
+        -H "Content-Type: application/json" \
+        -d '{
+            "method": "reload_weights",
+            "kwargs": {"weights_path": "Qwen/Qwen2.5-0.5B-Instruct"}
+        }'
+    curl -X POST "http://127.0.0.1:8000/wake_up?tags=kv_cache"
     ```
