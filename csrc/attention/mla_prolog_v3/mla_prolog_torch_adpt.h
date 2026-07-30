@@ -48,6 +48,10 @@ at::ScalarType GetQueryDtype(const at::Tensor &rope_sin, int64_t weight_quant_mo
         kv_cache_quant_mode == KV_CACHE_QUANT_MODE_PER_TENSOR) {
         return at::kChar;
     }
+    // Empty rope means RoPE off; default query dtype to BF16.
+    if (!rope_sin.defined() || rope_sin.numel() == 0) {
+        return at::kBFloat16;
+    }
     return rope_sin.scalar_type();
 }
 
@@ -89,12 +93,18 @@ ConstructMlaPrologV3Outputs(const at::Tensor &token_x, const at::Tensor &weight_
     std::vector<int64_t> query_norm_shape;
     std::vector<int64_t> dequant_scale_q_norm_shape;
 
+    const bool rope_enabled = rope_sin.defined() && rope_sin.numel() > 0;
+    constexpr int64_t kDefaultRopeDim = 64;
+
     if (token_x_dim == 3) {
-        TORCH_CHECK(rope_sin.dim() == 3,
-                    "when token_x dim num is 3, rope_sin dim num should be 3, but got ",
-                    rope_sin.dim());
+        if (rope_enabled) {
+            TORCH_CHECK(rope_sin.dim() == 3,
+                        "when token_x dim num is 3, rope_sin dim num should be 3, but got ",
+                        rope_sin.dim());
+        }
+        const int64_t rope_dim = rope_enabled ? rope_sin.size(2) : kDefaultRopeDim;
         query_shape = {token_x.size(0), token_x.size(1), weight_uk.size(0), weight_uk.size(2)};
-        query_rope_shape = {token_x.size(0), token_x.size(1), weight_uk.size(0), rope_sin.size(2)};
+        query_rope_shape = {token_x.size(0), token_x.size(1), weight_uk.size(0), rope_dim};
         dequant_scale_q_nope_shape = {token_x.size(0) * token_x.size(1), weight_uk.size(0), 1};
         query_norm_shape = {token_x.size(0), token_x.size(1), weight_dq.size(1)};
         dequant_scale_q_norm_shape = {token_x.size(0) * token_x.size(1)};
@@ -104,11 +114,14 @@ ConstructMlaPrologV3Outputs(const at::Tensor &token_x, const at::Tensor &weight_
             dequant_scale_q_norm_shape.push_back(1);
         }
     } else {
-        TORCH_CHECK(rope_sin.dim() == 2,
-                    "when token_x dim num is 2, rope_sin dim num should be 2, but got ",
-                    rope_sin.dim());
+        if (rope_enabled) {
+            TORCH_CHECK(rope_sin.dim() == 2,
+                        "when token_x dim num is 2, rope_sin dim num should be 2, but got ",
+                        rope_sin.dim());
+        }
+        const int64_t rope_dim = rope_enabled ? rope_sin.size(1) : kDefaultRopeDim;
         query_shape = {token_x.size(0), weight_uk.size(0), weight_uk.size(2)};
-        query_rope_shape = {token_x.size(0), weight_uk.size(0), rope_sin.size(1)};
+        query_rope_shape = {token_x.size(0), weight_uk.size(0), rope_dim};
         dequant_scale_q_nope_shape = {token_x.size(0), weight_uk.size(0), 1};
         query_norm_shape = {token_x.size(0), weight_dq.size(1)};
         dequant_scale_q_norm_shape = {token_x.size(0)};
@@ -189,9 +202,14 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     int64_t quant_scale_repo_mode,
     int64_t tile_size,
     double qc_qr_scale,
-    double kc_scale,
-    bool do_rope)
+    double kc_scale)
 {
+    // Required args; empty (numel==0) means RoPE off. Both must be empty or both non-empty.
+    const bool rope_sin_empty = !rope_sin.defined() || rope_sin.numel() == 0;
+    const bool rope_cos_empty = !rope_cos.defined() || rope_cos.numel() == 0;
+    TORCH_CHECK(rope_sin_empty == rope_cos_empty,
+                "rope_sin and rope_cos must both be empty or both non-empty");
+
     auto outputs = ConstructMlaPrologV3Outputs(
         token_x, weight_dq, weight_uq_qr, weight_uk, rope_sin, query_norm_flag,
         weight_quant_mode, kv_cache_quant_mode);
@@ -216,6 +234,10 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     std::string cache_mode_str = std::string(cache_mode);
     char *cache_mode_ptr = const_cast<char *>(cache_mode_str.c_str());
 
+    // Pass undefined tensors to aclnn when empty; tiling infers RoPE off from null rope.
+    at::Tensor rope_sin_aclnn = rope_sin_empty ? at::Tensor() : rope_sin;
+    at::Tensor rope_cos_aclnn = rope_cos_empty ? at::Tensor() : rope_cos;
+
     EXEC_NPU_CMD(
         aclnnMlaPrologV3WeightNz,
         token_x,
@@ -225,8 +247,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
         weight_dkv_kr,
         rmsnorm_gamma_cq,
         rmsnorm_gamma_ckv,
-        rope_sin,
-        rope_cos,
+        rope_sin_aclnn,
+        rope_cos_aclnn,
         kv_cache,
         kr_cache,
         cache_index,
@@ -250,7 +272,6 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
         tile_size,
         qc_qr_scale,
         kc_scale,
-        do_rope,
         query,
         query_rope,
         dequant_scale_q_nope_opt,

@@ -34,7 +34,7 @@ __attribute__((visibility("default"))) aclnnStatus aclnnMlaPrologV3WeightNzGetWo
     const aclTensor *actualSeqLenOptional, const aclTensor *kNopeClipAlphaOptional, double rmsnormEpsilonCq,
     double rmsnormEpsilonCkv, char *cacheModeOptional, int64_t weightQuantMode, int64_t kvCacheQuantMode,
     int64_t queryQuantMode, int64_t ckvkrRepoMode, int64_t quantScaleRepoMode, int64_t tileSize, double qcQrScale,
-    double kcScale, bool doRope, const aclTensor *queryOut, const aclTensor *queryRopeOut,
+    double kcScale, const aclTensor *queryOut, const aclTensor *queryRopeOut,
     const aclTensor *dequantScaleQNopeOutOptional, const aclTensor *queryNormOutOptional,
     const aclTensor *dequantScaleQNormOutOptional, uint64_t *workspaceSize, aclOpExecutor **executor);
 

@@ -1470,8 +1470,7 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     int64_t quant_scale_repo_mode,
     int64_t tile_size,
     double qc_qr_scale,
-    double kc_scale,
-    bool do_rope)
+    double kc_scale)
 {
     constexpr int64_t FP8_E4M3_BLOCK_SIZE = 32;
     const bool need_dequant_scale_q_nope =
@@ -1479,7 +1478,10 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
          weight_quant_mode == 5) &&
         kv_cache_quant_mode == 1;
 
-    at::ScalarType query_dtype = rope_sin.scalar_type();
+    // rope_sin/rope_cos are required args; empty tensors mean RoPE off (Dr defaults to 64).
+    // symbolic-meta-ok: empty rope_sin (numel==0) is the concrete RoPE-off runtime sentinel.
+    const bool rope_enabled = rope_sin.defined() && rope_sin.numel() > 0;
+    at::ScalarType query_dtype = rope_enabled ? rope_sin.scalar_type() : at::kBFloat16;
     if (weight_quant_mode == 3 && kv_cache_quant_mode == 1) {
         query_dtype = at::kFloat8_e4m3fn;
     } else if (weight_quant_mode == 2 && kv_cache_quant_mode == 1) {
@@ -1503,10 +1505,11 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     c10::SymDimVector dequant_scale_q_norm_shape;
 
     if (token_x.dim() == 3) {
+        c10::SymInt rope_dim = rope_enabled ? rope_sin.sym_size(2) : c10::SymInt(64);
         query_shape = {token_x.sym_size(0), token_x.sym_size(1), weight_uk.sym_size(0),
                        weight_uk.sym_size(2)};
         query_rope_shape = {token_x.sym_size(0), token_x.sym_size(1), weight_uk.sym_size(0),
-                            rope_sin.sym_size(2)};
+                            rope_dim};
         dequant_scale_q_nope_shape = {token_x.sym_size(0) * token_x.sym_size(1),
                                       weight_uk.sym_size(0), c10::SymInt(1)};
         query_norm_shape = {token_x.sym_size(0), token_x.sym_size(1), weight_dq.sym_size(1)};
@@ -1517,8 +1520,9 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
             dequant_scale_q_norm_shape.push_back(c10::SymInt(1));
         }
     } else {
+        c10::SymInt rope_dim = rope_enabled ? rope_sin.sym_size(1) : c10::SymInt(64);
         query_shape = {token_x.sym_size(0), weight_uk.sym_size(0), weight_uk.sym_size(2)};
-        query_rope_shape = {token_x.sym_size(0), weight_uk.sym_size(0), rope_sin.sym_size(1)};
+        query_rope_shape = {token_x.sym_size(0), weight_uk.sym_size(0), rope_dim};
         dequant_scale_q_nope_shape = {token_x.sym_size(0), weight_uk.sym_size(0), c10::SymInt(1)};
         query_norm_shape = {token_x.sym_size(0), weight_dq.sym_size(1)};
         dequant_scale_q_norm_shape = {token_x.sym_size(0)};
@@ -1534,16 +1538,18 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     at::Tensor dequant_scale_q_nope =
         need_dequant_scale_q_nope
             ? at::empty_symint(dequant_scale_q_nope_shape, token_x.options().dtype(at::kFloat))
-            : at::empty_symint({c10::SymInt(0)}, token_x.options().dtype(at::kFloat));
+            : at::empty_symint(c10::SymDimVector{c10::SymInt(0)},
+                               token_x.options().dtype(at::kFloat));
     at::Tensor query_norm =
         query_norm_flag
             ? at::empty_symint(query_norm_shape, token_x.options().dtype(query_norm_dtype))
-            : at::empty_symint({c10::SymInt(0)}, token_x.options().dtype(query_norm_dtype));
+            : at::empty_symint(c10::SymDimVector{c10::SymInt(0)},
+                               token_x.options().dtype(query_norm_dtype));
     at::Tensor dequant_scale_q_norm =
         (query_norm_flag && weight_quant_mode != 0)
             ? at::empty_symint(dequant_scale_q_norm_shape,
                                token_x.options().dtype(dequant_scale_q_norm_dtype))
-            : at::empty_symint({c10::SymInt(0)},
+            : at::empty_symint(c10::SymDimVector{c10::SymInt(0)},
                                token_x.options().dtype(dequant_scale_q_norm_dtype));
 
     (void)weight_dkv_kr;
@@ -1571,7 +1577,6 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mla_prolo
     (void)tile_size;
     (void)qc_qr_scale;
     (void)kc_scale;
-    (void)do_rope;
 
     return {query, query_rope, dequant_scale_q_nope, query_norm, dequant_scale_q_norm};
 }

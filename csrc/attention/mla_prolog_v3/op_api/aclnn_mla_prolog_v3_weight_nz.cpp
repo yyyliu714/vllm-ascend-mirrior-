@@ -44,7 +44,7 @@ extern aclnnStatus aclnnInnerMlaPrologV3GetWorkspaceSize(
     const aclTensor *actualSeqLenOptional, const aclTensor *kNopeClipAlphaOptional, double rmsnormEpsilonCq,
     double rmsnormEpsilonCkv, char *cacheModeOptional, bool queryNormFlag, int64_t weightQuantMode,
     int64_t kvCacheQuantMode, int64_t queryQuantMode, int64_t ckvkrRepoMode, int64_t quantScaleRepoMode,
-    int64_t tileSize, double qcQrScale, double kcScale, bool doRope, const aclTensor *queryOut,
+    int64_t tileSize, double qcQrScale, double kcScale, const aclTensor *queryOut,
     const aclTensor *queryRopeOut, const aclTensor *dequantScaleQNopeOut, const aclTensor *queryNormOut,
     const aclTensor *dequantScaleQNormOut, uint64_t *workspaceSize, aclOpExecutor **executor);
 
@@ -178,7 +178,7 @@ aclnnStatus aclnnMlaPrologV3WeightNzGetWorkspaceSize(
     const aclTensor *actualSeqLenOptional, const aclTensor *kNopeClipAlphaOptional, double rmsnormEpsilonCq,
     double rmsnormEpsilonCkv, char *cacheModeOptional, int64_t weightQuantMode, int64_t kvCacheQuantMode,
     int64_t queryQuantMode, int64_t ckvkrRepoMode, int64_t quantScaleRepoMode, int64_t tileSize, double qcQrScale,
-    double kcScale, bool doRope, const aclTensor *queryOut, const aclTensor *queryRopeOut,
+    double kcScale, const aclTensor *queryOut, const aclTensor *queryRopeOut,
     const aclTensor *dequantScaleQNopeOutOptional, const aclTensor *queryNormOutOptional,
     const aclTensor *dequantScaleQNormOutOptional, uint64_t *workspaceSize, aclOpExecutor **executor)
 {
@@ -244,13 +244,19 @@ aclnnStatus aclnnMlaPrologV3WeightNzGetWorkspaceSize(
                                                                queryNormFlag)) {
         return ge::GRAPH_FAILED;
     }
+    if ((ropeSin == nullptr) != (ropeCos == nullptr)) {
+        OP_LOGE_FOR_INVALID_VALUE_WITH_REASON("MlaPrologV3", "ropeSin / ropeCos",
+            "(one null, one non-null)",
+            "ropeSin and ropeCos must both be non-null (RoPE enabled) or both be null (RoPE disabled)");
+        return ge::GRAPH_FAILED;
+    }
     return aclnnInnerMlaPrologV3GetWorkspaceSize(
         tokenX, weightDq, weightUqQr, weightUk, weightDkvKr, rmsnormGammaCq, rmsnormGammaCkv, ropeSin, ropeCos,
         kvCacheRef, krCacheRef, cacheIndexOptional, dequantScaleXOptional, dequantScaleWDqOptional,
         dequantScaleWUqQrOptional, dequantScaleWDkvKrOptional, quantScaleCkvOptional, quantScaleCkrOptional,
         smoothScalesCqOptional, actualSeqLenOptional, kNopeClipAlphaOptional, rmsnormEpsilonCq, rmsnormEpsilonCkv,
         cacheModeOptional, queryNormFlag, weightQuantMode, kvCacheQuantMode, queryQuantMode, ckvkrRepoMode,
-        quantScaleRepoMode, tileSize, qcQrScale, kcScale, doRope, queryOut, queryRopeOut,
+        quantScaleRepoMode, tileSize, qcQrScale, kcScale, queryOut, queryRopeOut,
         dequantScaleQNopeOutOptional, queryNormOutOptional, dequantScaleQNormOutOptional, workspaceSize,
         executor);
 }

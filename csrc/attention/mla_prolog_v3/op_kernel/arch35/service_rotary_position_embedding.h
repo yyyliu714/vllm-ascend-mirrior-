@@ -107,17 +107,12 @@ __aicore__ inline void RotaryPosEmbPerTensor(LocalTensor<O> &outputLocal, const 
             PipeBarrier<PIPE_V>();
         }
     } else {
-        // Write-through: keep the same staging as the rope path (kFp32 -> kFp32Output -> O).
-        // Casting directly from kFp32Local into outputLocal can hit UB aliasing when the caller
-        // packs outputLocal and shareTmpUb in one buffer (full-quant Kr path, ENABLE_ROPE=0).
         DataSyncBarrier<MemDsbT::UB>();
         if constexpr (std::is_same<O, C>::value) {
             DataCopy(outputLocal, kFp32Local, cnt);
             PipeBarrier<PIPE_V>();
         } else {
-            DataCopy(kFp32OutputLocal, kFp32Local, cnt);
-            PipeBarrier<PIPE_V>();
-            Cast(outputLocal, kFp32OutputLocal, RoundMode::CAST_RINT, cnt);
+            Cast(outputLocal, kFp32Local, RoundMode::CAST_RINT, cnt);
             PipeBarrier<PIPE_V>();
         }
     }
@@ -195,9 +190,7 @@ __aicore__ inline void RotaryPosEmbPerHead(LocalTensor<O> &outputLocal, const Gl
         if constexpr (std::is_same<O, C>::value) {
             DataCopy(outputLocal, kFp32Local, cnt);
         } else {
-            DataCopy(kFp32OutputLocal, kFp32Local, cnt);
-            PipeBarrier<PIPE_V>();
-            Cast(outputLocal, kFp32OutputLocal, RoundMode::CAST_RINT, cnt);
+            Cast(outputLocal, kFp32Local, RoundMode::CAST_RINT, cnt);
         }
     }
     PipeBarrier<PIPE_V>();

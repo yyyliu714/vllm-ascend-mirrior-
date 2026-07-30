@@ -93,8 +93,6 @@ constexpr uint32_t QUANT_SCALE_REPO_MODE_ATTR_INDEX = 8;
 constexpr uint32_t TILE_SIZE_ATTR_INDEX = 9;
 constexpr uint32_t QC_QR_SCALE_ATTR_INDEX = 10;
 constexpr uint32_t KC_SCALE_ATTR_INDEX = 11;
-constexpr uint32_t DO_ROPE_ATTR_INDEX_V1 = 3;
-constexpr uint32_t DO_ROPE_ATTR_INDEX_V3 = 12;
 
 constexpr uint32_t MLA_PROLOG_DIM_INDEX_0 = 0;
 constexpr uint32_t MLA_PROLOG_DIM_INDEX_1 = 1;
@@ -375,7 +373,9 @@ struct MlaPrologContext {
 
     const float *qcQrScale;
     const float *kcScale;
-    const bool *doRope;
+    // Inferred in ConvertContext from ropeSin/ropeCos nullity (no OpDef Attr).
+    bool doRopeValue = true;
+    const bool *doRope = nullptr;
 
     size_t *workSpaces;
     uint64_t tilingKey;
@@ -451,7 +451,7 @@ private:
     ge::DataType mmDateType_ = ge::DT_BF16;
     bool enableDequantOpt_ = false;
     bool enableGroupComputeOpt_ = false; // 低延时场景算例分组标记
-    bool enableRope_ = true;             // rope开关，仅A5生效
+    bool enableRope_ = true;             // rope开关，仅 MlaPrologV3 在 DAV_3510 生效
 
     size_t ubSize_ = 0;
     size_t l1Size_ = 0;

@@ -2183,7 +2183,7 @@ TORCH_LIBRARY_EXPAND(CONCAT(_C, _ascend), ops)
         "           str cache_mode=\"PA_BSND\", bool query_norm_flag=False,"
         "           int weight_quant_mode=0, int kv_cache_quant_mode=0, int query_quant_mode=0,"
         "           int ckvkr_repo_mode=0, int quant_scale_repo_mode=0, int tile_size=128,"
-        "           float qc_qr_scale=1.0, float kc_scale=1.0, bool do_rope=True)"
+        "           float qc_qr_scale=1.0, float kc_scale=1.0)"
         " -> (Tensor, Tensor, Tensor, Tensor, Tensor)");
     ops.impl("mla_prolog", torch::kPrivateUse1, &vllm_ascend::mla_prolog);
 #endif
