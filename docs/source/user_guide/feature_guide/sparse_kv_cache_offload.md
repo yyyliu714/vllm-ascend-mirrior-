@@ -23,7 +23,57 @@ Some other features that can be used together with Sparse KV Cache Offload are a
 | **PCP** | ✅    | ✅   | ✅                   | ✅      |
 | **DCP** | ✅    | ✅   | ✅                   | ✅      |
 
-## How to use KV Cache offload
+## How to use Sparse KV Cache offload
+
+### Environment setup
+
+Since some third_party dependencies needed by sparse KV Cache offload are not included in published images yet, you may need to install them manually before using sparse KV Cache offload:
+
+- Update memfabric-hybrid
+
+    ```bash
+    # uninstall old memfabric_hybrid in your image
+    pip uninstall -y memfabric_hybrid
+    # clone and build from src
+    git clone https://gitcode.com/wlwen/memfabric-hybrid_kvoffload.git -b release_kv_v3
+    cd memfabric-hybrid_kvoffload
+    bash script/build_and_pack_run.sh
+    # install new version memfabric_hybrid
+    bash output/memfabric_hybrid-1.1.2_linux_aarch64.run
+    # set library path env
+    export MEMFABRIC_HYBRID_EXTEND_LIB_PATH=/usr/local/memfabric_hybrid/1.1.2/aarch64-linux/lib64
+    ```
+
+    You can refer to the [memfabric installation doc](https://gitcode.com/Ascend/memfabric_hybrid/blob/master/doc/installation.md) for more information if you encounter any problems.
+
+    This dependency will be removed after sparse KV cache offload related code is merged to memfabric master branch.
+
+- Install CPP compilation dependencies (optional)
+
+    If your image doesn't have clang installed, install clang and openmp library.
+
+    ```bash
+    # check whether clang is installed
+    clang --version
+    # install clang and openmp
+    apt install clang
+    apt-get install libomp-dev
+    ```
+
+    If your image has already installed clang, check whether openmp library is already installed too. If not, install the specific version according to your clang version.
+    ```bash
+    # check whether openmp is already installed by finding omp.h
+    ls $(clang --print-resource-dir)/include/omp.h
+    # install the specific version openmp,
+    # for example your image already have clang17, then you need to install omp-17
+    apt-get install libomp-17-dev
+    ```
+
+    If your image already have clang and openmp library installed, you can skip this step.
+
+    This dependency will be removed after we use custom NPU operator to replace current `lru_resident_compact` and `compute_lru_resident_addrs` written by cpp.
+
+### Configuration
 
 You can enable Sparse KV Cache Offload by setting `sparse_kv_offload_config` in `additional-config`. You also need to specify `SFAPDCpuOffloadConnector` in `kv-transfer-config` for PD KV transfer. Refer to the following example:
 
