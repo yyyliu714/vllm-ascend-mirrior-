@@ -242,3 +242,94 @@ def test_consume_dump_once_persists_false(tmp_path: Path):
     reloaded = json.loads(cfg_path.read_text(encoding="utf-8"))
     assert reloaded["dump"]["dump_once"] is False
     assert cfg.consume_dump_once() is False
+
+
+def test_dump_phase_idle_pending_active():
+    from vllm_ascend.dfx.dfx_types import DumpPhase
+
+    dumper = _make_dumper()
+    dumper._msprobe_dump_active = False
+    dumper._pending_dump = False
+    assert dumper.dump_phase == DumpPhase.IDLE
+    dumper._pending_dump = True
+    assert dumper.dump_phase == DumpPhase.PENDING
+    dumper._msprobe_dump_active = True
+    assert dumper.dump_phase == DumpPhase.ACTIVE
+
+
+def test_sync_dump_pending_or_activates_when_peer_pending():
+    dumper = _make_dumper()
+    dumper._use_pending_dump_sync = MagicMock(return_value=True)
+    dumper._pending_dump = False
+    dumper._pending_dump_req_id = None
+    dumper._pending_dump_skip_quota = False
+    dumper._activate_msprobe_dump = MagicMock(return_value=True)
+    dumper._clear_pending_dump = MagicMock()
+    dumper._dump_rank_tag = MagicMock(return_value="tp1")
+
+    with (
+        patch("vllm_ascend.dfx.dumper.get_pp_group") as get_pp,
+        patch("vllm_ascend.dfx.dumper.get_tp_group") as get_tp,
+        patch("torch.distributed.all_reduce") as ar,
+    ):
+        get_pp.return_value.is_last_rank = True
+        get_tp.return_value.world_size = 2
+        get_tp.return_value.cpu_group = object()
+
+        def _or_sum(t, group=None):
+            t.fill_(1)
+
+        ar.side_effect = _or_sum
+        assert dumper.sync_dump_pending_or(allow_arm=True) is True
+
+    dumper._activate_msprobe_dump.assert_called_once()
+    dumper._clear_pending_dump.assert_called_once()
+
+
+def test_sync_dump_pending_or_allow_arm_false_keeps_pending():
+    dumper = _make_dumper()
+    dumper._use_pending_dump_sync = MagicMock(return_value=True)
+    dumper._pending_dump = True
+    dumper._pending_dump_req_id = "r1"
+    dumper._activate_msprobe_dump = MagicMock()
+    dumper._dump_rank_tag = MagicMock(return_value="tp0")
+
+    with (
+        patch("vllm_ascend.dfx.dumper.get_pp_group") as get_pp,
+        patch("vllm_ascend.dfx.dumper.get_tp_group") as get_tp,
+        patch("torch.distributed.all_reduce") as ar,
+    ):
+        get_pp.return_value.is_last_rank = True
+        get_tp.return_value.world_size = 2
+        get_tp.return_value.cpu_group = object()
+        ar.side_effect = lambda t, group=None: t.fill_(1)
+        assert dumper.sync_dump_pending_or(allow_arm=False) is False
+
+    dumper._activate_msprobe_dump.assert_not_called()
+    assert dumper._pending_dump is True
+
+
+def test_sync_dump_pending_or_activate_fail_keeps_pending():
+    dumper = _make_dumper()
+    dumper._use_pending_dump_sync = MagicMock(return_value=True)
+    dumper._pending_dump = True
+    dumper._pending_dump_req_id = "r1"
+    dumper._pending_dump_skip_quota = False
+    dumper._activate_msprobe_dump = MagicMock(return_value=False)
+    dumper._clear_pending_dump = MagicMock()
+    dumper._dump_rank_tag = MagicMock(return_value="tp0")
+
+    with (
+        patch("vllm_ascend.dfx.dumper.get_pp_group") as get_pp,
+        patch("vllm_ascend.dfx.dumper.get_tp_group") as get_tp,
+        patch("torch.distributed.all_reduce") as ar,
+    ):
+        get_pp.return_value.is_last_rank = True
+        get_tp.return_value.world_size = 2
+        get_tp.return_value.cpu_group = object()
+        ar.side_effect = lambda t, group=None: t.fill_(1)
+        assert dumper.sync_dump_pending_or(allow_arm=True) is False
+
+    dumper._activate_msprobe_dump.assert_called_once()
+    dumper._clear_pending_dump.assert_not_called()
+    assert dumper._pending_dump is True

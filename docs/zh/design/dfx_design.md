@@ -97,6 +97,7 @@ Worker 仍走 `execute_model` → `refresh_config` → broadcast；**不要**在
   "ascend_log": { "level": "INFO", "debug": [] },
   "metrics": { "enabled": true, "level": "INFO" },
   "trace": { "enabled": false, "level": "INFO", "otlp_endpoint": null },
+  "report": { "redact_token_ids": true },
   "detector": {
     "enable_spec_acceptance_check": true,
     "enable_token_logprob_check": false,
@@ -120,7 +121,8 @@ Worker 仍走 `execute_model` → `refresh_config` → broadcast；**不要**在
 |----|------|
 | `dump` | `enabled` / `max_times` / `cooldown_seconds`；`dump_once`：手动改 JSON 为 `true` 后，worker **下一次 `execute_model`（需有请求）** 热更读到后触发一次 dump（不计次数、忽略冷却），再写回 `false`。**必须** `dfx_config_reload_interval > 0`。空闲无请求时不会消费。还需要 `dump_config_path`（msprobe）且 `dump.enabled=true` |
 | `ascend_log` | `level`：`vllm_ascend` 包根 logger 级别。`debug`：模块白名单（相对路径，如 `["dfx"]` → `vllm_ascend.dfx`）强制 DEBUG。走 Ascend 专用 handler（不受 `VLLM_LOGGING_LEVEL` 的 `vllm` handler 过滤）。无 `enabled` |
-| `metrics` / `trace` | 观测开关与级别（仍待引擎接线） |
+| `metrics` / `trace` | **Reserved** 观测开关（访问器已有，引擎接线 TBD；dump 路径忽略） |
+| `report` | `redact_token_ids`：报告是否脱敏 token id 列表（默认 `true`） |
 | `detector` | 各检测器开关与阈值 |
 
 ### 2.4 与 `dynamic_dump_config` 的关系
@@ -200,6 +202,8 @@ Dumper **不**调用 config reload，也 **不**写 report（report 在 processo
 
 - 类：`DfxReportWriter`
 - 目录：默认 `<dfx_root>/report/`
+- 文件名：`anomaly_YYYYMMDD_HHMMSS_mmm_pid<pid>.log`（毫秒 + pid，避免同秒碰撞）
+- 默认脱敏：`report.redact_token_ids=true` 时，`*_token_ids` 写成 `<redacted len=N>`
 - 文件：`anomaly_YYYYMMDD_HHMMSS.log`（按秒一份，JSON Lines）
 
 示例行：
@@ -246,7 +250,7 @@ vllm serve <model> --additional-config '{
 
 ```text
 ./dfx/config/dfx_config.json
-./dfx/report/anomaly_YYYYMMDD_HHMMSS.log
+./dfx/report/anomaly_YYYYMMDD_HHMMSS_mmm_pidXXXX.log
 ```
 
 开启默认（或显式配置）`dfx_config_reload_interval` 后，在线改 `dump.max_times` / detector 阈值约 N 秒内各 worker 生效（broadcast）。

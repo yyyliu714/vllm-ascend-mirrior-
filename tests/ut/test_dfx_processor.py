@@ -10,7 +10,7 @@ def test_dfx_processor_check_spec_writes_report_on_arm():
     proc.dumper = MagicMock()
     proc.dumper.can_run_anomaly_detection.return_value = True
     proc.dumper.handle_anomaly_alert.return_value = True
-    proc.dumper._dump_rank_tag.return_value = "tp0"
+    proc.dumper.dump_rank_tag.return_value = "tp0"
     proc.report_writer = MagicMock()
     proc.spec_detector = MagicMock()
     proc.save_sample_param = MagicMock()
@@ -31,12 +31,14 @@ def test_dfx_processor_refresh_runs_manual_dump_without_report_or_sample_log():
     proc.dfx_config = MagicMock()
     proc.dfx_config.sync_dfx_config.return_value = True
     proc.dfx_config.dump_once.return_value = True
+    proc.dfx_config.report_redact_token_ids.return_value = True
     proc.dumper = MagicMock()
     proc.dumper.handle_anomaly_alert.return_value = True
     proc.report_writer = MagicMock()
     proc.spec_detector = MagicMock()
     proc.token_logprob_detector = MagicMock()
     proc.manual_dump_detector = MagicMock()
+    proc.detectors = MagicMock()
     proc.save_sample_param = MagicMock()
     alert = AnomalyAlert(
         anomaly_type="manual_dump_once",
@@ -48,9 +50,7 @@ def test_dfx_processor_refresh_runs_manual_dump_without_report_or_sample_log():
 
     assert proc.refresh_config() is True
     proc.dumper.apply_dfx_config.assert_called_once()
-    proc.spec_detector.refresh_from_config.assert_called_once()
-    proc.token_logprob_detector.refresh_from_config.assert_called_once()
-    proc.manual_dump_detector.refresh_from_config.assert_called_once()
+    proc.detectors.refresh_all.assert_called_once()
     proc.dumper.handle_anomaly_alert.assert_called_once()
     proc.save_sample_param.assert_not_called()
     proc.report_writer.write.assert_not_called()
@@ -65,13 +65,12 @@ def test_dfx_processor_refresh_no_change_skips_apply():
     proc.spec_detector = MagicMock()
     proc.token_logprob_detector = MagicMock()
     proc.manual_dump_detector = MagicMock()
+    proc.detectors = MagicMock()
 
     assert proc.refresh_config() is False
     proc.dumper.apply_dfx_config.assert_not_called()
-    proc.dumper._sync_dump_limits_from_config.assert_called_once()
-    proc.spec_detector.refresh_from_config.assert_called_once()
-    proc.token_logprob_detector.refresh_from_config.assert_called_once()
-    proc.manual_dump_detector.refresh_from_config.assert_called_once()
+    proc.dumper.sync_dump_limits_from_config.assert_called_once()
+    proc.detectors.refresh_all.assert_called_once()
     proc.manual_dump_detector.check_all.assert_not_called()
 
 
@@ -86,6 +85,7 @@ def test_dfx_processor_refresh_drains_dump_once_even_when_unchanged():
     proc.spec_detector = MagicMock()
     proc.token_logprob_detector = MagicMock()
     proc.manual_dump_detector = MagicMock()
+    proc.detectors = MagicMock()
     alert = AnomalyAlert(
         anomaly_type="manual_dump_once",
         req_id="__manual_dump_once__",
@@ -104,7 +104,7 @@ def test_handle_alert_calls_save_sample_param_when_mark_full_log():
     proc = DfxProcessor.__new__(DfxProcessor)
     proc.dumper = MagicMock()
     proc.dumper.handle_anomaly_alert.return_value = True
-    proc.dumper._dump_rank_tag.return_value = "tp0"
+    proc.dumper.dump_rank_tag.return_value = "tp0"
     proc.report_writer = MagicMock()
     proc.save_sample_param = MagicMock()
     alert = AnomalyAlert(

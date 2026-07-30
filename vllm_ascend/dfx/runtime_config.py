@@ -87,6 +87,7 @@ _DEFAULTS: dict[str, Any] = {
         # Relative module paths under vllm_ascend forced to DEBUG, e.g. ["dfx"].
         "debug": [],
     },
+    # Reserved for future engine wiring (accessors exist; dump path ignores these).
     "metrics": {
         "enabled": True,
         "level": "INFO",
@@ -95,6 +96,10 @@ _DEFAULTS: dict[str, Any] = {
         "enabled": False,
         "level": "INFO",
         "otlp_endpoint": None,
+    },
+    "report": {
+        # Redact token-id lists in anomaly report JSONL (keeps lengths).
+        "redact_token_ids": True,
     },
     "detector": {
         "enable_spec_acceptance_check": True,
@@ -115,6 +120,27 @@ _DEFAULTS: dict[str, Any] = {
 }
 
 
+def _reject_unsafe_path(path: Path, *, label: str) -> Path:
+    """Resolve and reject NUL / empty paths (basic path hygiene)."""
+    raw = str(path)
+    if not raw or "\x00" in raw:
+        raise ValueError(f"invalid {label}: empty or contains NUL")
+    resolved = path.expanduser().resolve()
+    # Soft sandbox: warn when outside cwd (shared NFS paths are common).
+    try:
+        cwd = Path.cwd().resolve()
+        if resolved != cwd and cwd not in resolved.parents:
+            logger.warning(
+                "[DFX runtime_config] %s is outside process cwd (%s): %s",
+                label,
+                cwd,
+                resolved,
+            )
+    except Exception:
+        pass
+    return resolved
+
+
 def resolve_dfx_config_path(configured_path: str | None = None) -> Path:
     """Resolve config file path.
 
@@ -123,15 +149,15 @@ def resolve_dfx_config_path(configured_path: str | None = None) -> Path:
     2. Default ``<cwd>/dfx/config/dfx_config.json``
     """
     if configured_path:
-        return Path(configured_path).expanduser().resolve()
-    return (default_config_dir() / DEFAULT_CONFIG_FILENAME).resolve()
+        return _reject_unsafe_path(Path(configured_path), label="dfx_config_path")
+    return _reject_unsafe_path(default_config_dir() / DEFAULT_CONFIG_FILENAME, label="dfx_config_path")
 
 
 def resolve_dfx_report_dir(config_path: Path, configured_report_dir: str | None = None) -> Path:
     if configured_report_dir:
-        return Path(configured_report_dir).expanduser().resolve()
+        return _reject_unsafe_path(Path(configured_report_dir), label="dfx_report_dir")
     dfx_root = config_path.parent.parent if config_path.parent.name == "config" else config_path.parent
-    return (dfx_root / "report").resolve()
+    return _reject_unsafe_path(dfx_root / "report", label="dfx_report_dir")
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -614,6 +640,11 @@ class DfxRuntimeConfig:
         endpoint = self.trace.get("otlp_endpoint")
         return str(endpoint) if endpoint else None
 
+    def report_redact_token_ids(self) -> bool:
+        """Whether anomaly reports redact token-id lists (default True)."""
+        report = self._data.get("report") or {}
+        return bool(report.get("redact_token_ids", True))
+
     def detector_get(self, key: str, default: Any = None) -> Any:
         return self.detector.get(key, default)
 
@@ -770,10 +801,19 @@ class DfxRuntimeConfig:
                 float(self._version),
                 role,
             )
-            payload = {
-                "version": float(self._version),
-                "data": deepcopy(self._data),
-            }
+            first_sync = not self._initial_broadcast_done
+            # Cheap path: when file unchanged after initial sync, omit full JSON
+            # so followers only pay for a small version fingerprint.
+            if changed or first_sync:
+                payload = {
+                    "version": float(self._version),
+                    "data": deepcopy(self._data),
+                }
+            else:
+                payload = {
+                    "version": float(self._version),
+                    "data": None,
+                }
         logger.debug("[DFX sync] enter stage=config_broadcast %s", role)
         payload = world.broadcast_object(payload, src=0)
         logger.debug("[DFX sync] leave stage=config_broadcast %s", role)
@@ -783,6 +823,9 @@ class DfxRuntimeConfig:
             return False
         version = float(payload.get("version", 0.0))
         data = payload.get("data")
+        if data is None:
+            # Fingerprint-only: no content change on leader.
+            return False if not world.is_first_rank else (changed or first_sync)
         if not isinstance(data, dict):
             return False
         if not world.is_first_rank:
@@ -915,7 +958,7 @@ class DfxRuntimeConfig:
 
     @staticmethod
     def _validate(data: dict[str, Any]) -> None:
-        for section in ("dump", "ascend_log", "metrics", "trace", "detector"):
+        for section in ("dump", "ascend_log", "metrics", "trace", "detector", "report"):
             if section not in data or not isinstance(data[section], dict):
                 raise ValueError(f"dfx config missing object section '{section}'")
         interval = data.get("reload_interval_seconds", 0)
@@ -928,6 +971,12 @@ class DfxRuntimeConfig:
             enabled = data[flag_section].get("enabled")
             if enabled is not None and not isinstance(enabled, bool):
                 raise ValueError(f"{flag_section}.enabled must be bool")
+        redact = data["report"].get("redact_token_ids")
+        if redact is not None and not isinstance(redact, bool):
+            if redact in (0, 1):
+                data["report"]["redact_token_ids"] = bool(redact)
+            else:
+                raise ValueError("report.redact_token_ids must be bool")
         dump_once = data["dump"].get("dump_once")
         if dump_once is not None and not isinstance(dump_once, bool):
             # Accept 0/1 from hand-edited JSON; reject other types.

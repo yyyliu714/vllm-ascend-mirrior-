@@ -20,6 +20,9 @@
     "level": "INFO",
     "otlp_endpoint": null
   },
+  "report": {
+    "redact_token_ids": true
+  },
   "detector": {
     "enable_spec_acceptance_check": true,
     "enable_token_logprob_check": false,

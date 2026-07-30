@@ -26,7 +26,9 @@ if TYPE_CHECKING:
 class AnomalyDetector:
     """Base detector: inspects outputs and returns ``AnomalyAlert`` values.
 
-    Does **not** arm dump — the model runner calls ``Dumper.handle_anomaly_alert``.
+    Does **not** arm dump — the processor calls ``Dumper.handle_anomaly_alert``.
+    Subclasses implement domain-specific ``check_all`` / ``check_one``; the base
+    only defines shared lifecycle hooks (optional overrides, not ABC).
     """
 
     anomaly_type: str = "unknown"

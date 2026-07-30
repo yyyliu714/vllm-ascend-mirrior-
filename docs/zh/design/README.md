@@ -9,3 +9,4 @@
 | [dumper_design.md](./dumper_design.md) | msprobe dump 生命周期与 PP/TP 齐步 |
 | [token_logprob_anomaly_design.md](./token_logprob_anomaly_design.md) | Token/logprob 异常检测与 ILLDetector |
 | [async_scheduling_design.md](./async_scheduling_design.md) | 异步调度下的占位符、dump 时序与跨 rank OR |
+| [dfx_excellent_code_review.md](./dfx_excellent_code_review.md) | 优秀代码评审说明（功能 / 框架 / 亮点 / 提升路线） |

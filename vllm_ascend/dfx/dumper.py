@@ -28,6 +28,7 @@ from vllm.config.compilation import CUDAGraphMode
 from vllm.distributed.parallel_state import get_pp_group, get_tp_group
 
 from vllm_ascend.dfx.detector.manual_dump import MANUAL_DUMP_REQ_ID
+from vllm_ascend.dfx.dfx_types import DumpPhase
 from vllm_ascend.dfx.runtime_config import DfxRuntimeConfig
 from vllm_ascend.logger import init_logger_ascend
 
@@ -44,6 +45,9 @@ class Dumper:
 
     Detectors live on the model runner; this class reacts to ``AnomalyAlert``
     via :meth:`handle_anomaly_alert`.
+
+    Coarse lifecycle is exposed as :attr:`dump_phase` (``DumpPhase``); fine
+    forward gating still uses ``_dump_needs_forward`` / ``_dump_forward_seen``.
     """
 
     def __init__(
@@ -106,8 +110,8 @@ class Dumper:
 
         logger.info_once(
             "DFX ready config=%s report_dir=%s dump.enabled=%s dump.max_times=%d "
-            "ascend_log.level=%s ascend_log.debug=%s metrics=%s/%s trace=%s/%s "
-            "spec_check=%s token_logprob_check=%s",
+            "ascend_log.level=%s ascend_log.debug=%s "
+            "spec_check=%s token_logprob_check=%s report.redact=%s",
             str(self.dfx_config.config_path),
             str(self.dfx_config.report_dir),
             self.dfx_config.dump_enabled(),
@@ -115,16 +119,30 @@ class Dumper:
             self.dfx_config.ascend_log_level(),
             # info_once is lru_cached; args must be hashable (not list).
             tuple(self.dfx_config.ascend_log_debug_modules()),
-            self.dfx_config.metrics_enabled(),
-            self.dfx_config.metrics_level(),
-            self.dfx_config.trace_enabled(),
-            self.dfx_config.trace_level(),
             bool(self.dfx_config.detector_get("enable_spec_acceptance_check", True)),
             bool(self.dfx_config.detector_get("enable_token_logprob_check", False)),
+            self.dfx_config.report_redact_token_ids(),
         )
 
         # Keep debugger lifecycle fully encapsulated in Dumper.
         self._init_debugger(self.runner.compilation_config.cudagraph_mode)
+
+    @property
+    def dump_phase(self) -> DumpPhase:
+        """Coarse dump FSM view: idle → pending → active."""
+        if self._msprobe_dump_active:
+            return DumpPhase.ACTIVE
+        if self._pending_dump:
+            return DumpPhase.PENDING
+        return DumpPhase.IDLE
+
+    def sync_dump_limits_from_config(self) -> None:
+        """Public: refresh cached dump.max_times / cooldown from live config."""
+        self._sync_dump_limits_from_config()
+
+    def dump_rank_tag(self) -> str:
+        """Public rank tag for reports / anomaly logs."""
+        return self._dump_rank_tag()
 
     def _sync_dump_limits_from_config(self) -> None:
         self._dump_cooldown_seconds = self.dfx_config.dump_cooldown_seconds()
@@ -250,6 +268,7 @@ class Dumper:
 
     def _dump_state_tag(self) -> str:
         return (
+            f"phase={self.dump_phase.value} "
             f"active={self._msprobe_dump_active} "
             f"needs_fwd={self._dump_needs_forward} "
             f"fwd_seen={self._dump_forward_seen} "

@@ -69,14 +69,13 @@ def test_dfx_report_writer_appends_anomaly_line(tmp_path: Path):
     path = writer.write(
         anomaly_type="spec_acceptance",
         req_id="req-1",
-        detail={"acceptance_rate": 0.1},
+        detail={"acceptance_rate": 0.1, "window_token_ids": [1, 2, 3]},
         rank_tag="tp0",
     )
     assert path is not None
     assert path.exists()
     assert path.name.startswith("anomaly_")
-    # anomaly_YYYYMMDD_HHMMSS.log
-    assert len(path.stem) == len("anomaly_20260101_120000")
+    assert "_pid" in path.stem
     lines = path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
     record = json.loads(lines[0])
@@ -84,6 +83,21 @@ def test_dfx_report_writer_appends_anomaly_line(tmp_path: Path):
     assert record["req_id"] == "req-1"
     assert record["rank"] == "tp0"
     assert record["detail"]["acceptance_rate"] == 0.1
+    assert record["detail"]["window_token_ids"] == "<redacted len=3>"
+    assert record["redacted"] is True
+
+
+def test_dfx_report_writer_can_disable_redaction(tmp_path: Path):
+    writer = DfxReportWriter(tmp_path / "report", redact_token_ids=False)
+    path = writer.write(
+        anomaly_type="token_logprob",
+        req_id="r1",
+        detail={"window_token_ids": [9, 8]},
+    )
+    assert path is not None
+    record = json.loads(path.read_text(encoding="utf-8").strip())
+    assert record["detail"]["window_token_ids"] == [9, 8]
+    assert record["redacted"] is False
 
 
 def test_legacy_dynamic_dump_overlay(tmp_path: Path):

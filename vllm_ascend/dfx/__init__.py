@@ -30,10 +30,12 @@ Call chain: model runner → ``DfxProcessor`` → detector → ``AnomalyAlert`` 
 from vllm_ascend.dfx.detector import (
     AnomalyAlert,
     AnomalyDetector,
+    DetectorRegistry,
     ManualDumpDetector,
     SpecAcceptanceDetector,
     TokenLogprobDetector,
 )
+from vllm_ascend.dfx.dfx_types import DumpPhase
 from vllm_ascend.dfx.dumper import Dumper
 from vllm_ascend.dfx.processor import DfxProcessor
 from vllm_ascend.dfx.report import DfxReportWriter
@@ -42,9 +44,11 @@ from vllm_ascend.dfx.runtime_config import DfxRuntimeConfig
 __all__ = [
     "AnomalyAlert",
     "AnomalyDetector",
+    "DetectorRegistry",
     "DfxProcessor",
     "DfxRuntimeConfig",
     "DfxReportWriter",
+    "DumpPhase",
     "Dumper",
     "ManualDumpDetector",
     "SpecAcceptanceDetector",

@@ -29,6 +29,7 @@ from vllm.distributed.parallel_state import get_pp_group
 from vllm_ascend.dfx.detector.alert import AnomalyAlert
 from vllm_ascend.dfx.detector.base import AnomalyDetector
 from vllm_ascend.dfx.detector.manual_dump import ManualDumpDetector
+from vllm_ascend.dfx.detector.registry import DetectorRegistry
 from vllm_ascend.dfx.detector.spec_acceptance import SpecAcceptanceDetector
 from vllm_ascend.dfx.detector.token_logprob import TokenLogprobDetector
 from vllm_ascend.dfx.dumper import Dumper
@@ -59,21 +60,32 @@ class DfxProcessor:
             dynamic_dump_config,
             dfx_config=dfx_config,
         )
-        self.report_writer = DfxReportWriter(dfx_config.report_dir)
-        self.spec_detector = SpecAcceptanceDetector(
-            dfx_config=dfx_config,
-            runner=runner,
-            is_related_request=self.dumper.is_related_local_request,
-            dynamic_dump_config=dynamic_dump_config,
+        self.report_writer = DfxReportWriter(
+            dfx_config.report_dir,
+            redact_token_ids=dfx_config.report_redact_token_ids(),
         )
-        self.token_logprob_detector = TokenLogprobDetector(
-            dfx_config=dfx_config,
-            runner=runner,
-            dynamic_dump_config=dynamic_dump_config,
+        # Registry: add detectors here without changing refresh/clear loops.
+        self.detectors = DetectorRegistry()
+        self.spec_detector = self.detectors.register(
+            SpecAcceptanceDetector(
+                dfx_config=dfx_config,
+                runner=runner,
+                is_related_request=self.dumper.is_related_local_request,
+                dynamic_dump_config=dynamic_dump_config,
+            )
         )
-        self.manual_dump_detector = ManualDumpDetector(
-            dfx_config=dfx_config,
-            runner=runner,
+        self.token_logprob_detector = self.detectors.register(
+            TokenLogprobDetector(
+                dfx_config=dfx_config,
+                runner=runner,
+                dynamic_dump_config=dynamic_dump_config,
+            )
+        )
+        self.manual_dump_detector = self.detectors.register(
+            ManualDumpDetector(
+                dfx_config=dfx_config,
+                runner=runner,
+            )
         )
 
     # ---- step entry (all ranks) --------------------------------------------
@@ -84,10 +96,11 @@ class DfxProcessor:
         changed = self.dfx_config.sync_dfx_config()
         if changed:
             self.dumper.apply_dfx_config()
+            self.report_writer.redact_token_ids = self.dfx_config.report_redact_token_ids()
         else:
             # Keep dump limits aligned with live ``dfx_config`` even when this
             # step had no file mtime change (e.g. broadcast payload already applied).
-            self.dumper._sync_dump_limits_from_config()
+            self.dumper.sync_dump_limits_from_config()
         # Drain dump_once whenever it is set in live config — not only on the
         # mtime-changed step. Otherwise a missed/racy ``changed`` leaves
         # dump_once stuck true on disk with no dump.
@@ -102,9 +115,7 @@ class DfxProcessor:
                     )
         # Always pull detector flags from live config. Init may have applied
         # ``dynamic_dump_config`` only; JSON hot-reload updates ``dfx_config``.
-        self.spec_detector.refresh_from_config()
-        self.token_logprob_detector.refresh_from_config()
-        self.manual_dump_detector.refresh_from_config()
+        self.detectors.refresh_all()
         logger.debug("[DFX sync] leave stage=refresh_config changed=%s", changed)
         return changed
 
@@ -121,8 +132,7 @@ class DfxProcessor:
         if not finished_req_ids:
             return
         for req_id in finished_req_ids:
-            self.spec_detector.clear_finished(req_id)
-            self.token_logprob_detector.clear_finished(req_id)
+            self.detectors.clear_finished(req_id)
 
     def check_spec_acceptance(
         self,
@@ -253,7 +263,7 @@ class DfxProcessor:
                 anomaly_type=alert.anomaly_type,
                 req_id=alert.req_id,
                 detail=alert.to_report_detail(),
-                rank_tag=self.dumper._dump_rank_tag(),
+                rank_tag=self.dumper.dump_rank_tag(),
             )
         return True
 
