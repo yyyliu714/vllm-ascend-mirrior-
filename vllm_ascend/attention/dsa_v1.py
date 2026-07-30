@@ -209,12 +209,41 @@ class AscendDSABackend(AttentionBackend):
         return AscendDSAMetadataBuilder
 
     @staticmethod
-    def get_kv_cache_shape(num_blocks: int, block_size: int, num_kv_heads: int, head_size: int) -> tuple[int, ...]:
+    def get_kv_cache_shape(
+        num_blocks: int,
+        block_size: int,
+        num_kv_heads: int,
+        head_size: int,
+        cache_type: str = "",
+    ) -> tuple[int, ...]:
         return num_blocks, block_size, num_kv_heads, head_size
 
     @staticmethod
     def get_scale_shape(num_blocks: int, block_size: int, scale_size: int) -> tuple[int, ...]:
         return num_blocks, block_size, scale_size
+
+    @staticmethod
+    def get_kv_cache_component_layout(
+        kv_cache_spec: AttentionSpec,
+    ) -> tuple[tuple[int, torch.dtype], ...]:
+        """Describe the physical cache tensors owned by a DSA cache layer.
+
+        DSA stores its SWA, compressor output and compressor state as one
+        combined vector.  The compressed indexer cache is the sole split
+        layout: quantized keys plus their per-token scale.  The MRV2 allocator
+        consumes this backend hook instead of assuming that every attention
+        cache is a conventional K/V pair.
+        """
+        scale_dim = int(getattr(kv_cache_spec, "scale_dim", 0))
+        if scale_dim:
+            scale_dtype = getattr(kv_cache_spec, "scale_dtype", None)
+            if scale_dtype is None:
+                raise ValueError("DSA indexer cache scale dtype is missing.")
+            return (
+                (kv_cache_spec.head_size, kv_cache_spec.dtype),
+                (scale_dim, scale_dtype),
+            )
+        return ((kv_cache_spec.head_size, kv_cache_spec.dtype),)
 
     @staticmethod
     def get_impl_cls() -> type["DSAAttentionImpl"]:
@@ -628,14 +657,21 @@ class AscendDSAMetadataBuilder(AttentionMetadataBuilder[AscendDSAMetadata]):
         num_reqs = common_attn_metadata.num_reqs
         query_start_loc = common_attn_metadata.query_start_loc
         num_reqs_actual = kwargs.get("num_reqs_actual")
+        # ModelRunner V1 passes caches shared by the ratio-specific attention
+        # groups. ModelRunner V2 does not currently expose those caches, so
+        # keep them local to this builder invocation. Supplied dictionaries
+        # retain the V1 sharing behavior.
         self.prefill_ratio_to_sas_metadata = kwargs.get("prefill_ratio_to_sas_metadata")
+        if self.prefill_ratio_to_sas_metadata is None:
+            self.prefill_ratio_to_sas_metadata = {}
         self.decode_ratio_to_sas_metadata = kwargs.get("decode_ratio_to_sas_metadata")
-        assert self.prefill_ratio_to_sas_metadata is not None
-        assert self.decode_ratio_to_sas_metadata is not None
-        self.block_size = kwargs.get("block_size", 128)
+        if self.decode_ratio_to_sas_metadata is None:
+            self.decode_ratio_to_sas_metadata = {}
+        self.block_size = kwargs.get("block_size", self.kv_cache_spec.block_size)
 
         self.common_ratio_to_sas_metadata = kwargs.get("common_ratio_to_sas_metadata")
-        assert self.common_ratio_to_sas_metadata is not None
+        if self.common_ratio_to_sas_metadata is None:
+            self.common_ratio_to_sas_metadata = {}
 
         if self.common_ratio_to_sas_metadata.get("num_decodes", None) is None:
             self.num_decodes, self.num_prefills, self.num_decode_tokens, self.num_prefill_tokens = (
@@ -1770,7 +1806,16 @@ class AscendDSAImpl(DSAAttentionImpl):
         assert output is not None, "Output tensor must be provided."
         output_padded = output
         forward_context = get_forward_context()
-        o_proj_input_shape = (forward_context.num_tokens, self.n_local_heads, self.head_dim)
+        num_forward_tokens = getattr(forward_context, "num_tokens", None)
+        if num_forward_tokens is None and forward_context.batch_descriptor is not None:
+            num_forward_tokens = forward_context.batch_descriptor.num_tokens
+        if num_forward_tokens is None:
+            num_forward_tokens = hidden_states.shape[0]
+        o_proj_input_shape = (
+            num_forward_tokens,
+            self.n_local_heads,
+            self.head_dim,
+        )
         if attn_metadata is None:
             # Profiling run: run o_proj on zero input so HCCL collectives are
             # captured by the ACL graph.  Non-OTP just zeros the output.
