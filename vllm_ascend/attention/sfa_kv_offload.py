@@ -1,7 +1,6 @@
 """Standalone SFA backend for Sparse KV offload.
 
-Modeled after ``vllm_ascend/attention/context_parallel/sfa_cp.py``: all
-KV-offload-related attention logic lives in this module and is selected by
+All Sparse KV offload related attention logic lives in this module and is selected by
 ``AscendSFABackend.get_impl_cls()`` / ``get_builder_cls()`` when
 ``sparse_kv_offload_config.enabled`` is set, keeping ``sfa_v1.py`` clean.
 
