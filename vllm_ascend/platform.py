@@ -404,6 +404,20 @@ class NPUPlatform(Platform):
                 f"({decode_context_parallel_size})."
             )
 
+    @staticmethod
+    def _get_recompute_scheduler_cls(
+        *,
+        async_scheduling: bool,
+        nonbsp_enabled: bool,
+    ) -> str:
+        if nonbsp_enabled:
+            if async_scheduling:
+                return "vllm_ascend.core.recompute_scheduler.AsyncNonBSPRecomputeScheduler"
+            return "vllm_ascend.core.recompute_scheduler.NonBSPRecomputeScheduler"
+        if async_scheduling:
+            return "vllm_ascend.core.recompute_scheduler.AsyncRecomputeScheduler"
+        return "vllm_ascend.core.recompute_scheduler.RecomputeScheduler"
+
     @classmethod
     def check_and_update_config(cls, vllm_config: VllmConfig) -> None:
         from vllm_ascend.quantization.utils import maybe_auto_detect_quantization
@@ -664,6 +678,30 @@ class NPUPlatform(Platform):
                     "vllm_ascend.core.short_request_first_scheduler.ShortRequestFirstAsyncScheduler"
                 )
 
+        nonbsp_config = scheduler_extension_config.nonbsp_config
+        if nonbsp_config.enabled:
+            if scheduler_extension_config.enable_balance_scheduling:
+                raise ValueError("NonBSP cannot be used with enable_balance_scheduling.")
+            kv_transfer_config = vllm_config.kv_transfer_config
+            kv_role = getattr(kv_transfer_config, "kv_role", None)
+            if kv_transfer_config is None or kv_role != "kv_consumer":
+                raise ValueError(
+                    "NonBSP is only supported on PD-disaggregated D nodes "
+                    f"(kv_role='kv_consumer', but got kv_role={kv_role!r})."
+                )
+            if parallel_config.data_parallel_size <= 1:
+                raise ValueError("NonBSP requires data_parallel_size > 1.")
+            if parallel_config.nnodes_within_dp > 1:
+                raise ValueError(
+                    "NonBSP only supports decoder instances that run on a "
+                    "single node; got "
+                    f"nnodes_within_dp={parallel_config.nnodes_within_dp}."
+                )
+            if scheduler_extension_config.profiling_chunk_config.enabled:
+                raise ValueError("NonBSP cannot be used with profiling_chunk_config.")
+            if not scheduler_extension_config.recompute_scheduler_enable:
+                vllm_config.scheduler_config.scheduler_cls = "vllm_ascend.core.nonbsp_scheduler.NonBSPScheduler"
+
         if scheduler_extension_config.recompute_scheduler_enable:
             kv_transfer_config = vllm_config.kv_transfer_config
             kv_role = getattr(kv_transfer_config, "kv_role", None)
@@ -683,7 +721,12 @@ class NPUPlatform(Platform):
             else:
                 from vllm_ascend.core.recompute_scheduler import RecomputeSchedulerConfig
 
+                async_scheduling = vllm_config.scheduler_config.async_scheduling
                 recompute_scheduler_config = RecomputeSchedulerConfig.initialize_from_config(vllm_config)
+                recompute_scheduler_config.scheduler_cls = cls._get_recompute_scheduler_cls(
+                    async_scheduling=async_scheduling,
+                    nonbsp_enabled=nonbsp_config.enabled,
+                )
                 vllm_config.scheduler_config = recompute_scheduler_config
 
         # Use ProfilingChunkScheduler when profiling-based chunk sizing is on.
@@ -897,7 +940,7 @@ class NPUPlatform(Platform):
     @classmethod
     def set_additional_forward_context(
         cls,
-        attn_metadata: dict[str, Any],
+        attn_metadata: dict[str, Any] | None,
         vllm_config: VllmConfig,
         dp_metadata,
         num_tokens: int = 0,
@@ -909,7 +952,7 @@ class NPUPlatform(Platform):
         """set additional forward context for ascend npus.
 
         Args:
-            attn_metadata (dict[str, Any]): attention metadata for all layers.
+            attn_metadata (dict[str, Any] | None): attention metadata for all layers.
             vllm_config (VllmConfig): configuration of vllm.
             dp_metadata (Dpmetadata): metadata for data parallelism.
                 lack of typehint because of circular import.
