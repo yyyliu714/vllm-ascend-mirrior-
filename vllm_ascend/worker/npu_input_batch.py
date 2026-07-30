@@ -33,9 +33,7 @@ from vllm.v1.sample.thinking_budget_state import (
 from vllm.v1.worker.gpu_input_batch import InputBatch
 
 from vllm_ascend.worker.block_table import MultiGroupBlockTable
-
-if TYPE_CHECKING:
-    from vllm.config.reasoning import ReasoningConfig
+from vllm.config.reasoning import ReasoningConfig
 
 
 class NPUInputBatch(InputBatch):
@@ -57,7 +55,7 @@ class NPUInputBatch(InputBatch):
         num_speculative_tokens: int = 0,
         cp_kv_cache_interleave_size: int = 1,
         kv_cache_groups: list[KVCacheGroupSpec] | None = None,
-        reasoning_config: "ReasoningConfig | None" = None,
+        reasoning_config: ReasoningConfig | None = None,
     ):
         self.is_pooling_model = is_pooling_model
         self.is_spec_decode = is_spec_decode
