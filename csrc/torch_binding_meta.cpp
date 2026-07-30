@@ -1480,7 +1480,9 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> npu_swiglu_group_quant_meta(
     bool ue8m0_scale = false,
     bool output_origin = false,
     int64_t group_list_type = 0,
-    double clamp_value = 0.0)
+    double clamp_value = 0.0,
+    double glu_alpha = 1.0,
+    double glu_bias = 0.0)
 {
     int64_t dst_type_code = get_type_code(dst_type);
     return construct_swiglu_group_quant_output_tensor(x, dst_type_code, quant_mode, ue8m0_scale);
