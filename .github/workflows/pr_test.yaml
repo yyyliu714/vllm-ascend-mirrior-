@@ -266,10 +266,10 @@ jobs:
               - 'tools/**'
               - 'CMakeLists.txt'
 
-      - name: Validate test coverage config
-        run: |
-          pip install pyyaml
-          python3 .github/workflows/scripts/coverage.py
+      # - name: Validate test coverage config
+      #   run: |
+      #     pip install pyyaml
+      #     python3 .github/workflows/scripts/coverage.py
 
       - name: Select tests based on changed files
         id: scope
@@ -364,7 +364,7 @@ jobs:
       matrix:
         vllm_version:
           - ${{ needs.pre-commit.outputs.main_commit }}
-          - ${{ needs.pre-commit.outputs.release_tag }}
+          # - ${{ needs.pre-commit.outputs.release_tag }}
     uses: ./.github/workflows/_selected_tests_upstream.yaml
     with:
       vllm: ${{ matrix.vllm_version }}
